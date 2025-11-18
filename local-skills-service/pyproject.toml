@@ -1,0 +1,15 @@
+[project]
+name = "local-skills-service"
+version = "0.1.0"
+description = "Local Claude-style skills runtime for OpenSkills experiments"
+authors = [{ name = "OpenSkills" }]
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+openskills-service = "skills_service.cli:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"

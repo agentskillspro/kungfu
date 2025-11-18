@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "string",
+        "description": "Message to echo back"
+      },
+      "metadata": {
+        "type": "object",
+        "description": "Optional structured payload"
+      }
+    }
+  },
+  "execution": {
+    "type": "process",
+    "command": ["python3", "scripts/echo.py"],
+    "timeout_ms": 10000
+  }
+}
