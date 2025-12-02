@@ -36,7 +36,7 @@ README.md                – quickstart and concept summary
 ## How it works
 
 1. **Skill catalog** – Describe skills as filesystem packages with `SKILL.md` frontmatter (name + description) plus markdown, scripts, and resources. We provide tooling to translate those into JSON/YAML manifests that match Claude's schema and can be consumed by the wrapper and service.
-2. **OpenAI SDK wrapper** – Intercepts `client.responses.create` / `chat.completions.create` calls and injects available skills via `functions` / `tool_calls` metadata, translating the skill metadata (level 1) into OpenAI tool definitions. When the model selects a skill, the wrapper streams the correct files/scripts (levels 2 and 3) via the Local Skills Service rather than stuffing everything into the prompt.
+2. **OpenAI SDK wrapper** – Intercepts `client.responses.create` / `chat.completions.create` calls and injects available skills via `functions` / `tool_calls` metadata, translating the skill metadata (level 1) into OpenAI tool definitions. When the model selects a skill, the wrapper streams the correct files/scripts (levels 2 and 3) via the Local Skills Service rather than stuffing everything into the prompt. Tool calls can declare `action: "read"` to stream `SKILL.md`, `action: "execute_script"` to run arbitrary helpers, or omit `action` to invoke the manifest command.
 3. **Local Skills Service** – REST/gRPC daemon that presents a Claude-like VM interface. It exposes the skill metadata catalog, reads instruction files on demand, runs bundled scripts, and surfaces outputs/logs to the wrapper.
 4. **Result reconciliation** – The wrapper returns the skill output back to the model response, preserving provenance fields and aligning with the plan/validate/execute patterns recommended in Anthropic's best-practice guides.
 
@@ -45,7 +45,7 @@ README.md                – quickstart and concept summary
 1. Define your skills as filesystem bundles (see `skills/demo-echo` for a starter).
 2. Run the Local Skills Service: `python -m skills_service.cli --skills-dir ./skills` (see `local-skills-service/README.md`).
 3. Wrap your OpenAI client with the provided helper (see `docs/openai-wrapper.md`).
-4. Call `client.responses.create` or `client.chat.completions.create` as usual. The wrapper handles discovery, invocation, and retries.
+4. Call `client.responses.create` or `client.chat.completions.create` as usual. The wrapper handles discovery, invocation, schema validation, and retries.
 
 ## Documentation
 
@@ -58,6 +58,7 @@ README.md                – quickstart and concept summary
 - `docs/skill-authoring.md` – Summary of Claude's authoring best practices and how to keep OpenSkills packages compatible.
 - `docs/wasm-runtime-architecture.md` – Complete WASM sandbox runtime design with Rust binary, local/remote modes, and mobile support.
 - `docs/skills-as-knowledge-assets.md` – Business models for monetizing process and workflow knowledge via skills marketplace.
+- `docs/compatibility-checklist.md` – Requirements every provider wrapper must meet before we claim “drop-in” support.
 
 ## Packages
 

@@ -41,9 +41,11 @@ def ensure_within(root: Path, target: Path) -> Path:
 
     root = root.resolve()
     target = target.resolve()
-    if root == target or str(target).startswith(str(root) + "/"):
-        return target
-    raise ValueError("Path escapes skill root")
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Path escapes skill root") from exc
+    return target
 
 
 def load_json(path: Path) -> Dict:

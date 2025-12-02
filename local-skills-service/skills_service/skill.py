@@ -20,10 +20,11 @@ class SkillDefinition:
             for key, value in execution.items()
             if key not in {"env", "secrets"}
         }
+        input_schema = self.manifest.get("input_schema") or {"type": "object", "properties": {}}
         return {
             "name": self.name,
             "description": self.description,
-            "input_schema": self.manifest.get("input_schema"),
+            "input_schema": input_schema,
             "output_schema": self.manifest.get("output_schema"),
             "execution": sanitized_exec,
         }

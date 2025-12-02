@@ -1,0 +1,5 @@
+{
+  "name": "basic echo test",
+  "input": {"message": "hello world"},
+  "expected_output": {"echoed": "hello world", "length": 11}
+}

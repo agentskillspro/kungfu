@@ -12,6 +12,7 @@ class SkillMetadata:
     name: str
     description: str
     input_schema: Dict[str, Any]
+    output_schema: Optional[Dict[str, Any]] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SkillMetadata":
@@ -20,6 +21,7 @@ class SkillMetadata:
             name=data["name"],
             description=data.get("description", ""),
             input_schema=schema,
+            output_schema=data.get("output_schema"),
         )
 
     def to_tool(self) -> Dict[str, Any]:
@@ -59,10 +61,10 @@ class SkillsServiceClient:
         resp.raise_for_status()
         return resp.json()
 
-    def read_content(self, skill_name: str, path: str) -> Dict[str, Any]:
+    def read_content(self, skill_name: str, path: str, byte_range: Optional[str] = None) -> Dict[str, Any]:
         resp = self.session.get(
             f"{self.base_url}/v1/skills/content",
-            params={"skill": skill_name, "path": path},
+            params={k: v for k, v in {"skill": skill_name, "path": path, "range": byte_range}.items() if v},
             timeout=10,
         )
         resp.raise_for_status()
@@ -75,6 +77,7 @@ class SkillsServiceClient:
         argv: Optional[List[str]] = None,
         env: Optional[Dict[str, str]] = None,
         stdin: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
     ) -> Dict[str, Any]:
         resp = self.session.post(
             f"{self.base_url}/v1/skills/execute-script",
@@ -84,6 +87,7 @@ class SkillsServiceClient:
                 "argv": argv or [],
                 "env": env or {},
                 "stdin": stdin,
+                "timeout_ms": timeout_ms,
             },
             timeout=30,
         )

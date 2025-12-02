@@ -1,0 +1,77 @@
+# OpenSkills Runtime systemd Service
+#
+# Installation:
+#   1. Copy binary: sudo cp target/release/openskills /usr/local/bin/
+#   2. Copy service: sudo cp openskills.service /etc/systemd/system/
+#   3. Create user: sudo useradd -r -s /bin/false openskills
+#   4. Create dirs: sudo mkdir -p /var/lib/openskills/skills /var/log/openskills
+#   5. Set ownership: sudo chown -R openskills:openskills /var/lib/openskills /var/log/openskills
+#   6. Enable: sudo systemctl enable openskills
+#   7. Start: sudo systemctl start openskills
+#
+# Configuration:
+#   Edit /etc/openskills/openskills.toml or use environment variables
+#
+# Logs:
+#   journalctl -u openskills -f
+
+[Unit]
+Description=OpenSkills WASM Runtime
+Documentation=https://github.com/anthropics/openskills
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openskills
+Group=openskills
+
+# Binary location
+ExecStart=/usr/local/bin/openskills serve \
+    --host 0.0.0.0 \
+    --port 8400 \
+    --skills-dir /var/lib/openskills/skills \
+    --audit-file /var/log/openskills/audit.jsonl
+
+# Restart policy
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+# Security hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no  # Required for WASM JIT
+
+# Read-write paths
+ReadWritePaths=/var/lib/openskills /var/log/openskills
+
+# Environment file (optional)
+EnvironmentFile=-/etc/openskills/environment
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+
+# Working directory
+WorkingDirectory=/var/lib/openskills
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=openskills
+
+[Install]
+WantedBy=multi-user.target

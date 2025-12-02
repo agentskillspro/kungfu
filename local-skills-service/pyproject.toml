@@ -5,7 +5,9 @@ description = "Local Claude-style skills runtime for OpenSkills experiments"
 authors = [{ name = "OpenSkills" }]
 readme = "README.md"
 requires-python = ">=3.9"
-dependencies = []
+dependencies = [
+    "jsonschema>=4.19",
+]
 
 [project.scripts]
 openskills-service = "skills_service.cli:main"

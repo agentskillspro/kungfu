@@ -1,0 +1,21 @@
+# Prometheus configuration for OpenSkills Runtime
+#
+# This configuration scrapes metrics from the OpenSkills runtime
+# when metrics are enabled (--enable-metrics flag)
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # OpenSkills Runtime metrics
+  - job_name: 'openskills'
+    static_configs:
+      - targets: ['openskills:8400']
+    metrics_path: /metrics
+    scheme: http
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']

@@ -45,16 +45,30 @@ const response = await skillsClient.responses.create({
 });
 ```
 
+### Tool-call conventions
+
+The wrapper inspects each tool call before choosing how to satisfy it:
+
+- `{"action": "read", "path": "SKILL.md", "range": "0:2048"}` – streams instruction or reference files by calling `GET /v1/skills/content`. The optional `range` argument mirrors `start:end` byte offsets so the model can mimic `head`/`tail`.
+- `{"action": "execute_script", "script": "scripts/echo.py", "argv": ["--flag"]}` – runs arbitrary helpers inside the skill directory via `POST /v1/skills/execute-script`. Any remaining arguments become JSON-encoded stdin.
+- Default (no `action`) – validates arguments against the skill’s `input_schema` and invokes `/v1/skills/execute`, then validates stdout against `output_schema`. The wrapper returns structured JSON back to the model, so it no longer needs to parse quoted strings.
+
+Both `chat.completions.create` and `responses.create` go through the same pipeline. When using the Responses API, the wrapper also calls `responses.submit_tool_outputs` on your behalf.
+
 ### Configuration options
 
 | Option | Description |
 |--------|-------------|
 | `skillsDir` or `skills` | Path to catalog or inline skill objects |
-| `policy` | Allow/deny list, max cost per invocation, rate limits |
+| `policy` | Allow/deny list (`allowedSkills`, `blockedSkills`) plus future controls like rate/cost limits |
 | `serviceEndpoint` | URL for Local Skills Service (REST/gRPC) |
-| `onSkillCall` | Hook invoked before executing a skill |
-| `onSkillResult` | Hook invoked after execution |
+| `onSkillCall` | Hook invoked before executing a skill; receives `{ skill, action, arguments }` |
+| `onSkillResult` | Hook invoked after execution; receives `{ skill, action, arguments, result }` |
 | `logger` | Optional logger instance |
+
+### Policy + hooks
+
+When you set `policy.allowedSkills`, only those skills appear in the injected tool list. Any call to a blocked/unknown skill is rejected so the model can retry or fall back. Hooks (`onSkillCall`, `onSkillResult`) run synchronously; use them to stream audit logs, enforce custom quotas, or trace every invocation.
 
 ## Request lifecycle details
 

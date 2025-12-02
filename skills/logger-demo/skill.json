@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "logger-demo",
+  "description": "Demonstrates OpenSkills host functions for logging, time, and environment variables",
+  "runtime": {
+    "type": "wasm",
+    "module": "skill.wasm",
+    "timeout_ms": 30000,
+    "max_memory_mb": 128,
+    "capabilities": {
+      "env_vars": ["USER", "HOME"]
+    }
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "string",
+        "description": "Message to log"
+      },
+      "log_level": {
+        "type": "string",
+        "enum": ["debug", "info", "warn", "error"],
+        "description": "Log level to use"
+      }
+    },
+    "required": ["message"]
+  }
+}

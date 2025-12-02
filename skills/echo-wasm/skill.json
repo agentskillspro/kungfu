@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "echo-wasm",
+  "description": "A simple echo skill implemented in Rust WASM. Returns the input message back.",
+  "runtime": {
+    "type": "wasm",
+    "module": "skill.wasm",
+    "timeout_ms": 5000,
+    "max_memory_mb": 16
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "string",
+        "description": "The message to echo back"
+      }
+    },
+    "required": ["message"]
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "echoed": {
+        "type": "string",
+        "description": "The echoed message"
+      },
+      "length": {
+        "type": "integer",
+        "description": "Length of the message"
+      }
+    }
+  }
+}

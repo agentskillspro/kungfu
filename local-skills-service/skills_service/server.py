@@ -77,11 +77,17 @@ class SkillsHTTPRequestHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed_url.query)
         skill = params.get("skill", [None])[0]
         path = params.get("path", [None])[0]
+        range_raw = params.get("range", [None])[0]
+        try:
+            byte_range = self._parse_range(range_raw)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
         if not skill or not path:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "skill and path are required"})
             return
         try:
-            data = self.registry.read_content(skill, path)
+            data = self.registry.read_content(skill, path, byte_range=byte_range)
             self._send_json(HTTPStatus.OK, data)
         except FileNotFoundError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
@@ -152,6 +158,19 @@ class SkillsHTTPRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             LOGGER.exception("validate error")
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+
+    @staticmethod
+    def _parse_range(raw_value: Optional[str]) -> Optional[tuple[int | None, int | None]]:
+        if raw_value is None:
+            return None
+        if ":" not in raw_value:
+            raise ValueError("range must follow 'start:end' format")
+        start_str, end_str = raw_value.split(":", 1)
+        start = int(start_str) if start_str else None
+        end = int(end_str) if end_str else None
+        if start is None and end is None:
+            return None
+        return (start, end)
 
 
 def run_server(skills_dir: str | None = None, host: str = "127.0.0.1", port: int = 8400) -> None:

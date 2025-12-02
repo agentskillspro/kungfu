@@ -1,0 +1,2083 @@
+//! OpenSkills Runtime - WASM sandbox for secure skill execution
+//!
+//! A single static binary that provides:
+//! - WASM skill execution with sandboxing
+//! - REST API compatible with OpenSkills SDK wrappers
+//! - Hot reload for local development
+//! - Production-ready with TLS and auth support
+
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+use tracing::info;
+
+mod audit;
+mod config;
+mod error;
+mod hostfn;
+mod pkgmgr;
+mod registry;
+mod runtime;
+mod script;
+mod server;
+mod signature;
+mod skill;
+
+use config::Config;
+use error::{Error, Result};
+
+#[derive(Parser)]
+#[command(name = "openskills")]
+#[command(author, version, about, long_about = None)]
+#[command(propagate_version = true)]
+struct Cli {
+    /// Path to configuration file
+    #[arg(short, long, global = true)]
+    config: Option<PathBuf>,
+
+    /// Enable verbose logging
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    /// Output logs as JSON
+    #[arg(long, global = true)]
+    json_logs: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Start the OpenSkills runtime server
+    Serve {
+        /// Directory containing skills
+        #[arg(short, long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Host to bind to
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
+        /// Port to listen on
+        #[arg(short, long, default_value = "8400")]
+        port: u16,
+
+        /// Enable hot reload (watch for skill changes)
+        #[arg(long, default_value = "true")]
+        hot_reload: bool,
+
+        /// TLS certificate file (PEM format) - enables HTTPS
+        #[arg(long)]
+        tls_cert: Option<PathBuf>,
+
+        /// TLS private key file (PEM format)
+        #[arg(long)]
+        tls_key: Option<PathBuf>,
+
+        /// API key for authentication (X-API-Key header)
+        #[arg(long, env = "OPENSKILLS_API_KEY")]
+        api_key: Option<String>,
+
+        /// Enable rate limiting (requests per second)
+        #[arg(long)]
+        rate_limit: Option<u32>,
+
+        /// Rate limit burst size (default: half of rate limit)
+        #[arg(long)]
+        rate_limit_burst: Option<u32>,
+
+        /// Enable Prometheus metrics at /metrics
+        #[arg(long)]
+        metrics: bool,
+
+        /// Audit log file path (enables audit logging)
+        #[arg(long)]
+        audit_file: Option<PathBuf>,
+    },
+
+    /// Execute a skill directly
+    Run {
+        /// Skill name or path to skill directory
+        #[arg(required = true)]
+        skill: String,
+
+        /// JSON input for the skill
+        #[arg(short, long, default_value = "{}")]
+        input: String,
+
+        /// Read input from file
+        #[arg(long)]
+        input_file: Option<PathBuf>,
+
+        /// Directory containing skills (if skill is a name)
+        #[arg(short, long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Show verbose execution details
+        #[arg(long)]
+        verbose: bool,
+    },
+
+    /// Validate a skill package
+    Validate {
+        /// Path to skill directory or .wasm file
+        #[arg(required = true)]
+        path: PathBuf,
+    },
+
+    /// Show runtime information
+    Info,
+
+    /// Run diagnostics and check environment health
+    Doctor {
+        /// Show environment details
+        #[arg(long)]
+        env: bool,
+
+        /// Attempt to fix issues automatically
+        #[arg(long)]
+        fix: bool,
+    },
+
+    // ========== Package Manager Commands ==========
+
+    /// Sync the skill registry index
+    Update,
+
+    /// Search for skills
+    Search {
+        /// Search query
+        query: String,
+    },
+
+    /// Install a skill from the registry
+    Install {
+        /// Skill name (optionally with @version)
+        skill: String,
+
+        /// Skip installing dependencies
+        #[arg(long)]
+        no_deps: bool,
+    },
+
+    /// Uninstall a skill
+    Uninstall {
+        /// Skill name
+        skill: String,
+    },
+
+    /// Show skill dependencies
+    Deps {
+        /// Skill name
+        skill: String,
+
+        /// Check if dependencies are installed
+        #[arg(long)]
+        check: bool,
+    },
+
+    /// Upgrade installed skills
+    Upgrade {
+        /// Specific skill to upgrade (upgrades all if not specified)
+        skill: Option<String>,
+    },
+
+    /// Pin a skill to its current version
+    Pin {
+        /// Skill name
+        skill: String,
+    },
+
+    /// Unpin a skill (allow upgrades)
+    Unpin {
+        /// Skill name
+        skill: String,
+    },
+
+    /// List skills
+    List {
+        /// Show all available skills (not just installed)
+        #[arg(long)]
+        available: bool,
+    },
+
+    // ========== Authoring Commands ==========
+
+    /// Create a new skill from template
+    New {
+        /// Skill name
+        name: String,
+
+        /// Template to use
+        #[arg(long, default_value = "rust")]
+        template: String,
+
+        /// Output directory
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Build a skill to WASM
+    Build {
+        /// Path to skill directory (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Build in release mode
+        #[arg(long, default_value = "true")]
+        release: bool,
+    },
+
+    /// Package a skill for distribution
+    Package {
+        /// Path to skill directory (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Output file path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    // ========== Testing Commands ==========
+
+    /// Run skill test suite
+    Test {
+        /// Path to skill directory (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Update snapshot files
+        #[arg(long)]
+        update_snapshots: bool,
+
+        /// Run only tests matching pattern
+        #[arg(long)]
+        filter: Option<String>,
+    },
+
+    /// Benchmark skill performance
+    Bench {
+        /// Skill name or path
+        skill: String,
+
+        /// Number of iterations
+        #[arg(short, long, default_value = "100")]
+        iterations: u32,
+
+        /// JSON input for the skill
+        #[arg(short, long, default_value = "{}")]
+        input: String,
+
+        /// Directory containing skills (if skill is a name)
+        #[arg(short, long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Output format (text or json)
+        #[arg(long, default_value = "text")]
+        output: String,
+    },
+
+    /// Interactive REPL for testing a skill
+    Repl {
+        /// Skill name or path
+        skill: String,
+
+        /// Directory containing skills (if skill is a name)
+        #[arg(short, long, default_value = "./skills")]
+        skills_dir: PathBuf,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    // Initialize logging
+    init_logging(cli.verbose, cli.json_logs);
+
+    // Load configuration
+    let config = match &cli.config {
+        Some(path) => Config::from_file(path)?,
+        None => Config::default(),
+    };
+
+    match cli.command {
+        Commands::Serve {
+            skills_dir,
+            host,
+            port,
+            hot_reload,
+            tls_cert,
+            tls_key,
+            api_key,
+            rate_limit,
+            rate_limit_burst,
+            metrics,
+            audit_file,
+        } => {
+            // Build TLS config if both cert and key are provided
+            let tls = match (tls_cert, tls_key) {
+                (Some(cert), Some(key)) => {
+                    // Validate files exist
+                    if !cert.exists() {
+                        return Err(Error::Config(format!(
+                            "TLS certificate not found: {}",
+                            cert.display()
+                        )));
+                    }
+                    if !key.exists() {
+                        return Err(Error::Config(format!(
+                            "TLS key not found: {}",
+                            key.display()
+                        )));
+                    }
+                    Some(server::TlsConfig {
+                        cert_path: cert,
+                        key_path: key,
+                    })
+                }
+                (Some(_), None) => {
+                    return Err(Error::Config(
+                        "--tls-cert requires --tls-key".to_string(),
+                    ));
+                }
+                (None, Some(_)) => {
+                    return Err(Error::Config(
+                        "--tls-key requires --tls-cert".to_string(),
+                    ));
+                }
+                (None, None) => None,
+            };
+
+            let protocol = if tls.is_some() { "HTTPS" } else { "HTTP" };
+            info!(
+                skills_dir = %skills_dir.display(),
+                host = %host,
+                port = %port,
+                hot_reload = %hot_reload,
+                protocol = %protocol,
+                "Starting OpenSkills runtime"
+            );
+
+            // Build rate limit config if specified
+            let rate_limit_config = rate_limit.map(|rps| server::RateLimitConfig {
+                requests_per_second: rps,
+                burst_size: rate_limit_burst.unwrap_or(rps / 2).max(1),
+            });
+
+            server::run(server::ServerConfig {
+                skills_dir,
+                host,
+                port,
+                hot_reload,
+                config,
+                tls,
+                api_key,
+                rate_limit: rate_limit_config,
+                enable_metrics: metrics,
+                audit_file,
+            })
+            .await?;
+        }
+
+        Commands::Run {
+            skill,
+            input,
+            input_file,
+            skills_dir,
+            verbose,
+        } => {
+            run_skill(&skill, &input, input_file, &skills_dir, verbose, &config).await?;
+        }
+
+        Commands::Validate { path } => {
+            validate_skill(&path).await?;
+        }
+
+        Commands::Info => {
+            print_info();
+        }
+
+        Commands::Doctor { env, fix } => {
+            run_doctor(env, fix).await?;
+        }
+
+        Commands::Update => {
+            let pm = pkgmgr::PackageManager::new()?;
+            match pm.update().await {
+                Ok(result) => {
+                    if result.success {
+                        println!("Index updated: {} skills available", result.skills_count);
+                    } else {
+                        println!("Using cached index: {} skills available", result.skills_count);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Update failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        Commands::Search { query } => {
+            let pm = pkgmgr::PackageManager::new()?;
+            let results = pm.search(&query)?;
+
+            if results.is_empty() {
+                println!("No skills found matching '{}'", query);
+            } else {
+                println!("{:<30} {:<12} {}", "NAME", "VERSION", "DESCRIPTION");
+                println!("{}", "-".repeat(70));
+                for skill in results {
+                    let desc = if skill.description.len() > 40 {
+                        format!("{}...", &skill.description[..37])
+                    } else {
+                        skill.description.clone()
+                    };
+                    println!("{:<30} {:<12} {}", skill.name, skill.version, desc);
+                }
+            }
+        }
+
+        Commands::Install { skill, no_deps } => {
+            let pm = pkgmgr::PackageManager::new()?;
+
+            // Parse name@version
+            let (name, version) = if skill.contains('@') {
+                let parts: Vec<&str> = skill.splitn(2, '@').collect();
+                (parts[0], Some(parts[1]))
+            } else {
+                (skill.as_str(), None)
+            };
+
+            if no_deps {
+                // Install without dependencies
+                match pm.install(name, version).await {
+                    Ok(result) => {
+                        if result.already_installed {
+                            println!("{} {} is already installed", result.name, result.version);
+                        } else {
+                            println!("Successfully installed {} {}", result.name, result.version);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Install failed: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                // Install with dependencies
+                match pm.install_with_deps(name).await {
+                    Ok(results) => {
+                        let installed: Vec<_> = results.iter()
+                            .filter(|r| !r.already_installed)
+                            .collect();
+
+                        if installed.is_empty() {
+                            println!("{} and all dependencies are already installed", name);
+                        } else {
+                            for result in &installed {
+                                println!("Installed {} {}", result.name, result.version);
+                            }
+                            println!();
+                            println!("Successfully installed {} package(s)", installed.len());
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Install failed: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+
+        Commands::Deps { skill, check } => {
+            let pm = pkgmgr::PackageManager::new()?;
+
+            if check {
+                // Check if dependencies are installed
+                match pm.check_dependencies(&skill) {
+                    Ok(missing) => {
+                        if missing.is_empty() {
+                            println!("All dependencies for {} are installed", skill);
+                        } else {
+                            println!("Missing dependencies for {}:", skill);
+                            for dep in &missing {
+                                println!("  - {}", dep);
+                            }
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error checking dependencies: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                // Show dependency tree
+                match pm.resolve_dependencies(&skill) {
+                    Ok(deps) => {
+                        if deps.len() <= 1 {
+                            println!("{} has no dependencies", skill);
+                        } else {
+                            println!("Dependencies for {} (install order):", skill);
+                            for (i, dep) in deps.iter().enumerate() {
+                                let installed = pm.get_installed(dep).ok().flatten().is_some();
+                                let status = if installed { " (installed)" } else { "" };
+                                if dep == &skill {
+                                    println!("  {}. {} (target){}", i + 1, dep, status);
+                                } else {
+                                    println!("  {}. {}{}", i + 1, dep, status);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Error resolving dependencies: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+
+        Commands::Uninstall { skill } => {
+            let pm = pkgmgr::PackageManager::new()?;
+            match pm.uninstall(&skill) {
+                Ok(_) => println!("Uninstalled {}", skill),
+                Err(e) => {
+                    eprintln!("Uninstall failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        Commands::Upgrade { skill } => {
+            let pm = pkgmgr::PackageManager::new()?;
+            match pm.upgrade(skill.as_deref()).await {
+                Ok(results) => {
+                    if results.is_empty() {
+                        println!("All skills are up to date");
+                    } else {
+                        for r in results {
+                            println!("Upgraded {} to {}", r.name, r.version);
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Upgrade failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        Commands::Pin { skill } => {
+            let pm = pkgmgr::PackageManager::new()?;
+            match pm.pin(&skill) {
+                Ok(_) => println!("Pinned {} to current version", skill),
+                Err(e) => {
+                    eprintln!("Pin failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        Commands::Unpin { skill } => {
+            let pm = pkgmgr::PackageManager::new()?;
+            match pm.unpin(&skill) {
+                Ok(_) => println!("Unpinned {}", skill),
+                Err(e) => {
+                    eprintln!("Unpin failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        Commands::List { available } => {
+            let pm = pkgmgr::PackageManager::new()?;
+
+            if available {
+                // List all available from index
+                let results = pm.search("")?;
+                println!("{:<30} {:<12} {}", "NAME", "VERSION", "DOWNLOADS");
+                println!("{}", "-".repeat(60));
+                for skill in results {
+                    println!("{:<30} {:<12} {}", skill.name, skill.version, skill.downloads);
+                }
+            } else {
+                // List installed
+                let installed = pm.list_installed()?;
+                if installed.is_empty() {
+                    println!("No skills installed");
+                    println!("\nRun 'openskills update' to sync the registry, then 'openskills search' to find skills");
+                } else {
+                    println!("{:<30} {:<12} {}", "NAME", "VERSION", "INSTALLED");
+                    println!("{}", "-".repeat(60));
+                    for skill in installed {
+                        let pinned = if skill.pinned { " (pinned)" } else { "" };
+                        println!("{:<30} {:<12} {}{}", skill.name, skill.version, skill.installed_at, pinned);
+                    }
+                }
+            }
+        }
+
+        Commands::New { name, template, output } => {
+            create_skill(&name, &template, output.as_deref())?;
+        }
+
+        Commands::Build { path, release } => {
+            build_skill(&path, release).await?;
+        }
+
+        Commands::Package { path, output } => {
+            package_skill(&path, output.as_deref())?;
+        }
+
+        Commands::Test { path, update_snapshots, filter } => {
+            run_tests(&path, update_snapshots, filter.as_deref(), &config).await?;
+        }
+
+        Commands::Bench { skill, iterations, input, skills_dir, output } => {
+            run_benchmark(&skill, iterations, &input, &skills_dir, &output, &config).await?;
+        }
+
+        Commands::Repl { skill, skills_dir } => {
+            run_repl(&skill, &skills_dir, &config).await?;
+        }
+    }
+
+    Ok(())
+}
+
+fn init_logging(verbose: bool, json: bool) {
+    use tracing_subscriber::{fmt, prelude::*, EnvFilter};
+
+    let filter = if verbose {
+        EnvFilter::new("debug")
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+    };
+
+    let subscriber = tracing_subscriber::registry().with(filter);
+
+    if json {
+        subscriber.with(fmt::layer().json()).init();
+    } else {
+        subscriber.with(fmt::layer().pretty()).init();
+    }
+}
+
+async fn validate_skill(path: &PathBuf) -> Result<()> {
+    use skill::SkillManifest;
+    
+
+    println!("Validating: {}", path.display());
+    println!();
+
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    if path.is_dir() {
+        // Validate skill directory (Claude Skills format)
+        let skill_md_path = path.join("SKILL.md");
+        let wasm_path = path.join("skill.wasm");
+
+        // Check SKILL.md manifest
+        print!("  SKILL.md (manifest)... ");
+        if skill_md_path.exists() {
+            match SkillManifest::from_skill_md(&skill_md_path) {
+                Ok((manifest, _instructions)) => {
+                    println!("OK");
+                    println!("    Name: {}", manifest.name);
+                    println!("    Description: {}", manifest.description);
+
+                    // Validate input_schema if present
+                    if !manifest.input_schema.is_null() {
+                        print!("  Input schema... ");
+                        if manifest.input_schema.is_object() {
+                            println!("OK");
+                        } else {
+                            println!("WARNING (not an object)");
+                            warnings.push("input_schema should be a JSON object".to_string());
+                        }
+                    }
+                }
+                Err(e) => {
+                    println!("INVALID");
+                    errors.push(format!("Invalid SKILL.md: {}", e));
+                }
+            }
+        } else {
+            println!("NOT FOUND");
+            errors.push("Missing SKILL.md (Claude Skills format required)".to_string());
+        }
+
+        // Check WASM module
+        print!("  WASM module (skill.wasm)... ");
+        if wasm_path.exists() {
+            match std::fs::read(&wasm_path) {
+                Ok(bytes) => {
+                    let size = bytes.len();
+                    println!("OK ({} bytes)", size);
+
+                    // Validate WASM structure
+                    validate_wasm_module(&bytes, &mut errors, &mut warnings);
+                }
+                Err(e) => {
+                    println!("ERROR");
+                    errors.push(format!("Cannot read WASM file: {}", e));
+                }
+            }
+        } else {
+            println!("NOT FOUND");
+            errors.push("Missing skill.wasm module".to_string());
+        }
+
+        // Check SKILL.md
+        print!("  Documentation (SKILL.md)... ");
+        if skill_md_path.exists() {
+            let content = std::fs::read_to_string(&skill_md_path).unwrap_or_default();
+            let lines = content.lines().count();
+            println!("OK ({} lines)", lines);
+        } else {
+            println!("NOT FOUND");
+            warnings.push("Missing SKILL.md documentation".to_string());
+        }
+
+    } else if path.extension().map_or(false, |e| e == "wasm") {
+        // Validate standalone WASM file
+        print!("  WASM module... ");
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let size = bytes.len();
+                println!("OK ({} bytes)", size);
+                validate_wasm_module(&bytes, &mut errors, &mut warnings);
+            }
+            Err(e) => {
+                println!("ERROR");
+                errors.push(format!("Cannot read WASM file: {}", e));
+            }
+        }
+    } else {
+        errors.push("Path must be a directory or .wasm file".to_string());
+    }
+
+    // Summary
+    println!();
+    if errors.is_empty() && warnings.is_empty() {
+        println!("Validation: PASSED");
+    } else {
+        if !warnings.is_empty() {
+            println!("Warnings:");
+            for w in &warnings {
+                println!("  - {}", w);
+            }
+        }
+        if !errors.is_empty() {
+            println!("Errors:");
+            for e in &errors {
+                println!("  - {}", e);
+            }
+            println!();
+            println!("Validation: FAILED");
+            std::process::exit(1);
+        } else {
+            println!();
+            println!("Validation: PASSED (with warnings)");
+        }
+    }
+
+    Ok(())
+}
+
+/// Validate WASM module structure and exports
+fn validate_wasm_module(bytes: &[u8], errors: &mut Vec<String>, warnings: &mut Vec<String>) {
+    use wasmtime::{Config as WasmConfig, Engine, Module};
+
+    // Create engine for validation
+    let mut config = WasmConfig::new();
+    config.consume_fuel(true);
+
+    let engine = match Engine::new(&config) {
+        Ok(e) => e,
+        Err(e) => {
+            errors.push(format!("Failed to create WASM engine: {}", e));
+            return;
+        }
+    };
+
+    // Try to compile the module
+    print!("  WASM compile... ");
+    let module = match Module::new(&engine, bytes) {
+        Ok(m) => {
+            println!("OK");
+            m
+        }
+        Err(e) => {
+            println!("FAILED");
+            errors.push(format!("WASM compilation failed: {}", e));
+            return;
+        }
+    };
+
+    // Check exports
+    print!("  Required exports... ");
+    let exports: Vec<_> = module.exports().collect();
+    let export_names: Vec<_> = exports.iter().map(|e| e.name()).collect();
+
+    let mut missing_exports = Vec::new();
+    if !export_names.contains(&"alloc") {
+        missing_exports.push("alloc");
+    }
+    if !export_names.contains(&"execute") {
+        missing_exports.push("execute");
+    }
+
+    if missing_exports.is_empty() {
+        println!("OK (alloc, execute)");
+    } else {
+        println!("MISSING");
+        errors.push(format!("Missing required exports: {}", missing_exports.join(", ")));
+    }
+
+    // Check imports
+    print!("  Imports... ");
+    let imports: Vec<_> = module.imports().collect();
+    if imports.is_empty() {
+        println!("NONE");
+    } else {
+        let import_modules: std::collections::HashSet<_> = imports.iter().map(|i| i.module()).collect();
+        let modules: Vec<_> = import_modules.into_iter().collect();
+        println!("OK ({} from {:?})", imports.len(), modules);
+
+        // Check for unknown imports
+        for import in &imports {
+            if import.module() != "openskills" && import.module() != "wasi_snapshot_preview1" {
+                warnings.push(format!(
+                    "Unknown import module '{}' - may not be available at runtime",
+                    import.module()
+                ));
+            }
+        }
+    }
+
+    // Check memory export
+    print!("  Memory export... ");
+    if export_names.contains(&"memory") {
+        println!("OK");
+    } else {
+        println!("NOT FOUND");
+        warnings.push("No 'memory' export - skill may not work correctly".to_string());
+    }
+}
+
+fn print_info() {
+    println!("OpenSkills Runtime v{}", env!("CARGO_PKG_VERSION"));
+    println!();
+    println!("WASM Engine: Wasmtime");
+    println!("HTTP Server: Axum");
+    println!();
+    println!("Supported features:");
+    println!("  - WASM skill execution with sandboxing");
+    println!("  - Resource limits (fuel, memory, timeout)");
+    println!("  - Hot reload for development");
+    println!("  - REST API for skill discovery and execution");
+    println!();
+    println!("API Endpoints:");
+    println!("  GET  /v1/skills          - List available skills");
+    println!("  POST /v1/skills/execute  - Execute a skill");
+    println!("  GET  /v1/skills/content  - Get skill content (SKILL.md)");
+    println!("  GET  /health             - Health check");
+}
+
+async fn run_skill(
+    skill_name: &str,
+    input_str: &str,
+    input_file: Option<PathBuf>,
+    skills_dir: &PathBuf,
+    verbose: bool,
+    config: &Config,
+) -> Result<()> {
+    use config::ResourceLimits;
+    use runtime::WasmRuntime;
+    use skill::LoadedSkill;
+    use std::time::Instant;
+
+    // Determine skill path
+    let skill_path = if std::path::Path::new(skill_name).exists() {
+        PathBuf::from(skill_name)
+    } else {
+        skills_dir.join(skill_name)
+    };
+
+    if !skill_path.exists() {
+        eprintln!("Error: Skill not found: {}", skill_path.display());
+        std::process::exit(1);
+    }
+
+    // Load skill
+    let skill = LoadedSkill::from_dir(&skill_path)?;
+
+    if verbose {
+        eprintln!("Skill: {}", skill.manifest.name);
+        eprintln!("Description: {}", skill.manifest.description);
+        eprintln!();
+    }
+
+    // Check if skill has WASM
+    if skill.wasm_bytes.is_none() {
+        eprintln!("Error: Skill has no WASM module");
+        std::process::exit(1);
+    }
+
+    // Get input
+    let input_json: serde_json::Value = if let Some(file_path) = input_file {
+        let content = std::fs::read_to_string(&file_path)?;
+        serde_json::from_str(&content)?
+    } else {
+        serde_json::from_str(input_str)?
+    };
+
+    if verbose {
+        eprintln!("Input: {}", serde_json::to_string_pretty(&input_json)?);
+        eprintln!();
+    }
+
+    // Create runtime and execute
+    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let limits = ResourceLimits::from_config(&config.runtime);
+
+    let start = Instant::now();
+    let result = wasm_runtime.execute(&skill, input_json, limits).await?;
+    let duration = start.elapsed();
+
+    // Output result
+    if result.status == "ok" {
+        if let Some(output) = result.output {
+            println!("{}", serde_json::to_string_pretty(&output)?);
+        }
+    } else {
+        eprintln!("Error: {}", result.error.unwrap_or_default());
+        std::process::exit(1);
+    }
+
+    if verbose {
+        eprintln!();
+        eprintln!("--- Execution Metrics ---");
+        eprintln!("Duration: {:?}", duration);
+        if let Some(fuel) = result.metadata.fuel_consumed {
+            eprintln!("Fuel consumed: {}", fuel);
+        }
+    }
+
+    Ok(())
+}
+
+fn create_skill(name: &str, template: &str, output: Option<&Path>) -> Result<()> {
+    let output_dir = output
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(name));
+
+    if output_dir.exists() {
+        eprintln!("Error: Directory '{}' already exists", output_dir.display());
+        std::process::exit(1);
+    }
+
+    std::fs::create_dir_all(&output_dir)?;
+
+    match template {
+        "rust" => create_rust_skill(name, &output_dir)?,
+        "python" => create_python_skill(name, &output_dir)?,
+        "js" | "javascript" => create_js_skill(name, &output_dir)?,
+        _ => {
+            eprintln!("Unknown template: {}. Available: rust, python, js", template);
+            std::process::exit(1);
+        }
+    }
+
+    println!("Created skill '{}' in {}", name, output_dir.display());
+    println!();
+    println!("Next steps:");
+    println!("  cd {}", output_dir.display());
+    match template {
+        "rust" => {
+            println!("  cargo build --release --target wasm32-wasip1");
+            println!("  cp target/wasm32-wasip1/release/*.wasm skill.wasm");
+        }
+        "python" => {
+            println!("  # Edit src/main.py with your logic");
+            println!("  openskills build");
+        }
+        _ => {
+            println!("  # Edit src/index.js with your logic");
+            println!("  openskills build");
+        }
+    }
+    println!("  openskills run . --input '{{\"message\": \"test\"}}'");
+
+    Ok(())
+}
+
+fn create_rust_skill(name: &str, dir: &Path) -> Result<()> {
+    // Cargo.toml
+    let cargo_toml = format!(
+        r#"[package]
+name = "{}"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = {{ version = "1", features = ["derive"] }}
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+"#,
+        name.replace('-', "_")
+    );
+    std::fs::write(dir.join("Cargo.toml"), cargo_toml)?;
+
+    // src/lib.rs
+    std::fs::create_dir_all(dir.join("src"))?;
+    let lib_rs = r##"use serde::{Deserialize, Serialize};
+use std::alloc::{alloc as allocate, Layout};
+use std::slice;
+
+#[derive(Deserialize)]
+struct Input {
+    message: String,
+}
+
+#[derive(Serialize)]
+struct Output {
+    result: String,
+}
+
+#[no_mangle]
+pub extern "C" fn alloc(size: i32) -> i32 {
+    let layout = Layout::from_size_align(size as usize, 1).unwrap();
+    unsafe { allocate(layout) as i32 }
+}
+
+#[no_mangle]
+pub extern "C" fn execute(input_ptr: i32, input_len: i32) -> i32 {
+    let input_bytes = unsafe {
+        slice::from_raw_parts(input_ptr as *const u8, input_len as usize)
+    };
+
+    let input: Input = match serde_json::from_slice(input_bytes) {
+        Ok(v) => v,
+        Err(e) => return write_output(&format!(r#"{{"error":"{}"}}"#, e)),
+    };
+
+    // TODO: Implement your skill logic here
+    let output = Output {
+        result: format!("Processed: {}", input.message),
+    };
+
+    let json = serde_json::to_string(&output).unwrap();
+    write_output(&json)
+}
+
+fn write_output(s: &str) -> i32 {
+    let bytes = s.as_bytes();
+    let layout = Layout::from_size_align(4 + bytes.len(), 1).unwrap();
+    unsafe {
+        let ptr = allocate(layout);
+        std::ptr::copy_nonoverlapping((bytes.len() as u32).to_le_bytes().as_ptr(), ptr, 4);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.add(4), bytes.len());
+        ptr as i32
+    }
+}
+"##;
+    std::fs::write(dir.join("src/lib.rs"), lib_rs)?;
+
+    // skill.json
+    let skill_json = format!(
+        r#"{{
+  "version": 1,
+  "name": "{}",
+  "description": "TODO: Add description",
+  "runtime": {{
+    "type": "wasm",
+    "module": "skill.wasm",
+    "timeout_ms": 30000,
+    "max_memory_mb": 128
+  }},
+  "input_schema": {{
+    "type": "object",
+    "properties": {{
+      "message": {{
+        "type": "string",
+        "description": "Input message"
+      }}
+    }},
+    "required": ["message"]
+  }}
+}}
+"#,
+        name
+    );
+    std::fs::write(dir.join("skill.json"), skill_json)?;
+
+    // SKILL.md
+    let skill_md = format!(
+        r#"# {}
+
+TODO: Describe what this skill does.
+
+## Usage
+
+TODO: Add usage examples.
+"#,
+        name
+    );
+    std::fs::write(dir.join("SKILL.md"), skill_md)?;
+
+    Ok(())
+}
+
+fn create_python_skill(name: &str, dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir.join("src"))?;
+
+    // src/main.py
+    let main_py = r#"import json
+import sys
+
+def execute(input_data):
+    """Main skill logic"""
+    message = input_data.get("message", "")
+
+    # TODO: Implement your skill logic here
+
+    return {
+        "result": f"Processed: {message}"
+    }
+
+if __name__ == "__main__":
+    input_json = sys.stdin.read()
+    input_data = json.loads(input_json)
+    result = execute(input_data)
+    print(json.dumps(result))
+"#;
+    std::fs::write(dir.join("src/main.py"), main_py)?;
+
+    // skill.json
+    let skill_json = format!(
+        r#"{{
+  "version": 1,
+  "name": "{}",
+  "description": "TODO: Add description",
+  "runtime": {{
+    "type": "python",
+    "script": "src/main.py",
+    "timeout_ms": 30000
+  }},
+  "input_schema": {{
+    "type": "object",
+    "properties": {{
+      "message": {{
+        "type": "string",
+        "description": "Input message"
+      }}
+    }},
+    "required": ["message"]
+  }}
+}}
+"#,
+        name
+    );
+    std::fs::write(dir.join("skill.json"), skill_json)?;
+
+    // SKILL.md
+    let skill_md = format!("# {}\n\nTODO: Describe what this skill does.\n", name);
+    std::fs::write(dir.join("SKILL.md"), skill_md)?;
+
+    Ok(())
+}
+
+fn create_js_skill(name: &str, dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir.join("src"))?;
+
+    // src/index.js
+    let index_js = r#"function execute(input) {
+    const message = input.message || "";
+
+    // TODO: Implement your skill logic here
+
+    return {
+        result: `Processed: ${message}`
+    };
+}
+
+// Export for WASM runtime
+module.exports = { execute };
+"#;
+    std::fs::write(dir.join("src/index.js"), index_js)?;
+
+    // skill.json
+    let skill_json = format!(
+        r#"{{
+  "version": 1,
+  "name": "{}",
+  "description": "TODO: Add description",
+  "runtime": {{
+    "type": "javascript",
+    "script": "src/index.js",
+    "timeout_ms": 30000
+  }},
+  "input_schema": {{
+    "type": "object",
+    "properties": {{
+      "message": {{
+        "type": "string",
+        "description": "Input message"
+      }}
+    }},
+    "required": ["message"]
+  }}
+}}
+"#,
+        name
+    );
+    std::fs::write(dir.join("skill.json"), skill_json)?;
+
+    // SKILL.md
+    let skill_md = format!("# {}\n\nTODO: Describe what this skill does.\n", name);
+    std::fs::write(dir.join("SKILL.md"), skill_md)?;
+
+    Ok(())
+}
+
+async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
+    use std::env;
+
+    println!("OpenSkills Doctor");
+    println!("=================");
+    println!();
+
+    let mut issues = Vec::new();
+    let mut warnings = Vec::new();
+    let mut broken_skills: Vec<PathBuf> = Vec::new();
+
+    // Check 1: WASM runtime
+    print!("Checking WASM runtime... ");
+    match runtime::WasmRuntime::new(10) {
+        Ok(_) => println!("OK"),
+        Err(e) => {
+            println!("FAILED");
+            issues.push(format!("WASM runtime failed to initialize: {}", e));
+        }
+    }
+
+    // Check 2: Default skills directory
+    let skills_dir = PathBuf::from("./skills");
+    print!("Checking skills directory... ");
+    if skills_dir.exists() {
+        let count = std::fs::read_dir(&skills_dir)
+            .map(|entries| entries.filter_map(|e| e.ok()).count())
+            .unwrap_or(0);
+        println!("OK ({} items)", count);
+    } else {
+        println!("NOT FOUND");
+        warnings.push("Default skills directory ./skills does not exist".to_string());
+    }
+
+    // Check 3: Home directory config
+    print!("Checking config directory... ");
+    let config_dir = if let Some(home) = dirs::home_dir() {
+        let config_dir = home.join(".openskills");
+        if config_dir.exists() {
+            println!("OK ({})", config_dir.display());
+        } else {
+            println!("NOT FOUND");
+            if fix {
+                match std::fs::create_dir_all(&config_dir) {
+                    Ok(_) => println!("  -> Created {}", config_dir.display()),
+                    Err(e) => issues.push(format!("Failed to create config dir: {}", e)),
+                }
+            } else {
+                warnings.push(format!("Config directory {} does not exist", config_dir.display()));
+            }
+        }
+        Some(config_dir)
+    } else {
+        println!("SKIP (no home directory)");
+        None
+    };
+
+    // Check 4: Index database
+    print!("Checking index database... ");
+    if let Some(ref config) = config_dir {
+        let index_path = config.join("index.db");
+        if index_path.exists() {
+            match std::fs::metadata(&index_path) {
+                Ok(meta) => {
+                    let size = meta.len();
+                    let modified = meta.modified().ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .map(|d| format!("{} ago", format_duration(d)))
+                        .unwrap_or_else(|| "unknown".to_string());
+                    println!("OK ({} bytes, modified {})", size, modified);
+                }
+                Err(_) => println!("OK"),
+            }
+        } else {
+            println!("NOT FOUND");
+            warnings.push("Index database not found. Run 'openskills update' to sync.".to_string());
+        }
+    } else {
+        println!("SKIP");
+    }
+
+    // Check 5: Installed skills
+    print!("Checking installed skills... ");
+    if let Some(ref config) = config_dir {
+        let skills_path = config.join("skills");
+        if skills_path.exists() {
+            let mut valid_count = 0;
+            let mut broken_count = 0;
+
+            if let Ok(entries) = std::fs::read_dir(&skills_path) {
+                for entry in entries.flatten() {
+                    let skill_dir = entry.path();
+                    if skill_dir.is_dir() {
+                        // Check each version directory
+                        if let Ok(versions) = std::fs::read_dir(&skill_dir) {
+                            for version in versions.flatten() {
+                                let version_dir = version.path();
+                                if version_dir.is_dir() {
+                                    let manifest = version_dir.join("skill.json");
+                                    let wasm = version_dir.join("skill.wasm");
+
+                                    if manifest.exists() && wasm.exists() {
+                                        valid_count += 1;
+                                    } else {
+                                        broken_count += 1;
+                                        broken_skills.push(version_dir);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if broken_count == 0 {
+                println!("OK ({} installed)", valid_count);
+            } else {
+                println!("WARNING ({} valid, {} broken)", valid_count, broken_count);
+                warnings.push(format!("{} broken skill installation(s) found", broken_count));
+            }
+        } else {
+            println!("NONE");
+        }
+    } else {
+        println!("SKIP");
+    }
+
+    // Check 6: Disk space
+    print!("Checking disk space... ");
+    if let Some(ref config) = config_dir {
+        // Get total size of .openskills directory
+        let total_size = calculate_dir_size(config);
+        println!("OK (using {})", format_bytes(total_size));
+    } else {
+        println!("SKIP");
+    }
+
+    // Check 7: WASM target installed
+    print!("Checking wasm32-wasip1 target... ");
+    match std::process::Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+    {
+        Ok(output) => {
+            let targets = String::from_utf8_lossy(&output.stdout);
+            if targets.contains("wasm32-wasip1") {
+                println!("OK");
+            } else {
+                println!("NOT INSTALLED");
+                if fix {
+                    print!("  -> Installing wasm32-wasip1... ");
+                    match std::process::Command::new("rustup")
+                        .args(["target", "add", "wasm32-wasip1"])
+                        .status()
+                    {
+                        Ok(s) if s.success() => println!("OK"),
+                        _ => {
+                            println!("FAILED");
+                            issues.push("Failed to install wasm32-wasip1 target".to_string());
+                        }
+                    }
+                } else {
+                    warnings.push("wasm32-wasip1 target not installed. Run 'rustup target add wasm32-wasip1'".to_string());
+                }
+            }
+        }
+        Err(_) => {
+            println!("SKIP (rustup not found)");
+        }
+    }
+
+    // Fix broken skills if requested
+    if fix && !broken_skills.is_empty() {
+        println!();
+        println!("Fixing broken installations...");
+        for skill_path in &broken_skills {
+            print!("  Removing {}... ", skill_path.display());
+            match std::fs::remove_dir_all(skill_path) {
+                Ok(_) => println!("OK"),
+                Err(e) => {
+                    println!("FAILED");
+                    issues.push(format!("Failed to remove {}: {}", skill_path.display(), e));
+                }
+            }
+        }
+    }
+
+    if show_env {
+        println!();
+        println!("Environment");
+        println!("-----------");
+        println!("OS: {}", std::env::consts::OS);
+        println!("Arch: {}", std::env::consts::ARCH);
+        println!("Version: {}", env!("CARGO_PKG_VERSION"));
+        println!("Working dir: {}", env::current_dir().map(|p| p.display().to_string()).unwrap_or_default());
+
+        // Show installed skills summary
+        if let Some(ref config) = config_dir {
+            let skills_path = config.join("skills");
+            if skills_path.exists() {
+                println!();
+                println!("Installed Skills");
+                println!("----------------");
+                if let Ok(entries) = std::fs::read_dir(&skills_path) {
+                    let mut skills: Vec<_> = entries.flatten().collect();
+                    skills.sort_by_key(|e| e.file_name());
+                    for entry in skills {
+                        if entry.path().is_dir() {
+                            let name = entry.file_name();
+                            // Count versions
+                            let versions = std::fs::read_dir(entry.path())
+                                .map(|e| e.flatten().filter(|v| v.path().is_dir()).count())
+                                .unwrap_or(0);
+                            println!("  {} ({} version(s))", name.to_string_lossy(), versions);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Summary
+    println!();
+    if issues.is_empty() && warnings.is_empty() {
+        println!("All checks passed!");
+    } else {
+        if !warnings.is_empty() {
+            println!("Warnings:");
+            for w in &warnings {
+                println!("  - {}", w);
+            }
+        }
+        if !issues.is_empty() {
+            println!("Issues:");
+            for i in &issues {
+                println!("  - {}", i);
+            }
+            std::process::exit(1);
+        }
+    }
+
+    Ok(())
+}
+
+/// Calculate total size of a directory recursively
+fn calculate_dir_size(path: &Path) -> u64 {
+    let mut size = 0;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                size += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            } else if path.is_dir() {
+                size += calculate_dir_size(&path);
+            }
+        }
+    }
+    size
+}
+
+/// Format bytes in human-readable form
+fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+
+    if bytes >= GB {
+        format!("{:.2} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.2} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.2} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} bytes", bytes)
+    }
+}
+
+/// Format duration in human-readable form
+fn format_duration(d: std::time::Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 60 {
+        format!("{}s", secs)
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h", secs / 3600)
+    } else {
+        format!("{}d", secs / 86400)
+    }
+}
+
+async fn build_skill(path: &Path, release: bool) -> Result<()> {
+    use std::process::Command;
+
+    let skill_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+
+    // Check for skill.json
+    let manifest_path = skill_path.join("skill.json");
+    if !manifest_path.exists() {
+        eprintln!("Error: No skill.json found in {}", skill_path.display());
+        std::process::exit(1);
+    }
+
+    // Detect project type
+    let cargo_toml = skill_path.join("Cargo.toml");
+    let package_json = skill_path.join("package.json");
+    let main_py = skill_path.join("src/main.py");
+
+    if cargo_toml.exists() {
+        // Rust project
+        println!("Building Rust skill...");
+
+        let mut cmd = Command::new("cargo");
+        cmd.arg("build")
+            .arg("--target")
+            .arg("wasm32-wasip1")
+            .current_dir(&skill_path);
+
+        if release {
+            cmd.arg("--release");
+        }
+
+        let status = cmd.status();
+
+        match status {
+            Ok(s) if s.success() => {
+                // Find the wasm file and copy to skill.wasm
+                let profile_dir = if release { "release" } else { "debug" };
+                let wasm_dir = skill_path.join("target/wasm32-wasip1").join(profile_dir);
+
+                if let Ok(entries) = std::fs::read_dir(&wasm_dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().map_or(false, |e| e == "wasm") {
+                            let dest = skill_path.join("skill.wasm");
+                            std::fs::copy(&path, &dest)?;
+                            let size = std::fs::metadata(&dest)?.len();
+                            println!("Built skill.wasm ({} bytes)", size);
+                            return Ok(());
+                        }
+                    }
+                }
+                eprintln!("Warning: Could not find .wasm file in build output");
+            }
+            Ok(s) => {
+                eprintln!("Build failed with exit code: {:?}", s.code());
+                std::process::exit(1);
+            }
+            Err(e) => {
+                eprintln!("Failed to run cargo: {}", e);
+                eprintln!("Make sure you have the wasm32-wasip1 target installed:");
+                eprintln!("  rustup target add wasm32-wasip1");
+                std::process::exit(1);
+            }
+        }
+    } else if package_json.exists() {
+        println!("JavaScript skill building is not yet implemented.");
+        println!("For now, use a bundler like esbuild and compile to QuickJS-compatible output.");
+        std::process::exit(1);
+    } else if main_py.exists() {
+        println!("Python skill building is not yet implemented.");
+        println!("Python skills will require Pyodide runtime bundling.");
+        std::process::exit(1);
+    } else {
+        eprintln!("Error: Could not detect project type");
+        eprintln!("Expected one of: Cargo.toml (Rust), package.json (JS), src/main.py (Python)");
+        std::process::exit(1);
+    }
+
+    Ok(())
+}
+
+fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let skill_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+
+    // Load and validate manifest (Claude Skills format)
+    let skill_md_path = skill_path.join("SKILL.md");
+    if !skill_md_path.exists() {
+        eprintln!("Error: No SKILL.md found in {} (Claude Skills format required)", skill_path.display());
+        std::process::exit(1);
+    }
+
+    let (manifest, _instructions) = skill::SkillManifest::from_skill_md(&skill_md_path)?;
+
+    // Check for skill.wasm
+    let wasm_path = skill_path.join(&manifest.runtime.module);
+    if !wasm_path.exists() {
+        eprintln!("Error: No {} found. Run 'openskills build' first.", manifest.runtime.module);
+        std::process::exit(1);
+    }
+
+    // Determine output path
+    let output_path = output
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| skill_path.join(format!("{}-{}.zip", manifest.name, "1.0.0")));
+
+    println!("Packaging {}...", manifest.name);
+
+    // Create zip file
+    let file = std::fs::File::create(&output_path)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    // Add SKILL.md (primary manifest)
+    zip.start_file("SKILL.md", options)?;
+    zip.write_all(&std::fs::read(&skill_md_path)?)?;
+
+    // Add main WASM module
+    zip.start_file(&manifest.runtime.module, options)?;
+    zip.write_all(&std::fs::read(&wasm_path)?)?;
+
+    // Add additional WASM modules
+    for module_path in &manifest.runtime.modules {
+        let full_path = skill_path.join(module_path);
+        if full_path.exists() {
+            zip.start_file(module_path, options)?;
+            zip.write_all(&std::fs::read(&full_path)?)?;
+        }
+    }
+
+    zip.finish()?;
+
+    // Calculate checksum
+    let package_bytes = std::fs::read(&output_path)?;
+    let mut hasher = Sha256::new();
+    hasher.update(&package_bytes);
+    let checksum = hex::encode(hasher.finalize());
+
+    let size = std::fs::metadata(&output_path)?.len();
+    println!("Created {} ({} bytes)", output_path.display(), size);
+    println!("SHA256: {}", checksum);
+
+    Ok(())
+}
+
+async fn run_tests(
+    path: &Path,
+    update_snapshots: bool,
+    filter: Option<&str>,
+    config: &Config,
+) -> Result<()> {
+    use config::ResourceLimits;
+    use runtime::WasmRuntime;
+    use skill::LoadedSkill;
+
+    let skill_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+
+    // Load skill
+    let skill = LoadedSkill::from_dir(&skill_path)?;
+
+    if skill.wasm_bytes.is_none() {
+        eprintln!("Error: Skill has no WASM module. Run 'openskills build' first.");
+        std::process::exit(1);
+    }
+
+    // Find test files
+    let tests_dir = skill_path.join("tests");
+    if !tests_dir.exists() {
+        println!("No tests directory found. Create tests/*.json files to add tests.");
+        println!();
+        println!("Example test file (tests/test_basic.json):");
+        println!(r#"{{
+  "name": "basic test",
+  "input": {{"message": "hello"}},
+  "expected_output": {{"result": "hello"}}
+}}"#);
+        return Ok(());
+    }
+
+    // Collect test files
+    let mut test_files: Vec<_> = std::fs::read_dir(&tests_dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let name = e.file_name();
+            let name_str = name.to_string_lossy();
+            name_str.starts_with("test_") && name_str.ends_with(".json")
+        })
+        .collect();
+
+    test_files.sort_by_key(|e| e.file_name());
+
+    if test_files.is_empty() {
+        println!("No test files found in tests/ directory.");
+        return Ok(());
+    }
+
+    println!("Running {} test(s) for {}...", test_files.len(), skill.manifest.name);
+    println!();
+
+    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let limits = ResourceLimits::from_config(&config.runtime);
+
+    let mut passed = 0;
+    let mut failed = 0;
+
+    for entry in test_files {
+        let test_path = entry.path();
+        let test_name = test_path.file_stem().unwrap().to_string_lossy();
+
+        // Apply filter if specified
+        if let Some(f) = filter {
+            if !test_name.contains(f) {
+                continue;
+            }
+        }
+
+        // Parse test file
+        let test_content = std::fs::read_to_string(&test_path)?;
+        let test_data: serde_json::Value = serde_json::from_str(&test_content)?;
+
+        let name = test_data.get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&test_name);
+        let input = test_data.get("input").cloned().unwrap_or(serde_json::json!({}));
+        let expected = test_data.get("expected_output");
+
+        print!("  {} ... ", name);
+
+        // Execute skill
+        let result = wasm_runtime.execute(&skill, input.clone(), limits.clone()).await?;
+
+        if result.status == "ok" {
+            if let Some(expected_output) = expected {
+                if let Some(actual_output) = &result.output {
+                    if actual_output == expected_output {
+                        println!("PASS");
+                        passed += 1;
+                    } else if update_snapshots {
+                        // Update snapshot
+                        let mut test_data = test_data.clone();
+                        test_data["expected_output"] = actual_output.clone();
+                        std::fs::write(&test_path, serde_json::to_string_pretty(&test_data)?)?;
+                        println!("UPDATED");
+                        passed += 1;
+                    } else {
+                        println!("FAIL");
+                        println!("    Expected: {}", serde_json::to_string(expected_output)?);
+                        println!("    Actual:   {}", serde_json::to_string(actual_output)?);
+                        failed += 1;
+                    }
+                } else {
+                    println!("FAIL (no output)");
+                    failed += 1;
+                }
+            } else {
+                // No expected output, just check it ran
+                println!("PASS");
+                passed += 1;
+            }
+        } else {
+            println!("FAIL");
+            if let Some(err) = &result.error {
+                println!("    Error: {}", err);
+            }
+            failed += 1;
+        }
+    }
+
+    println!();
+    println!("Results: {} passed, {} failed", passed, failed);
+
+    if failed > 0 {
+        std::process::exit(1);
+    }
+
+    Ok(())
+}
+
+async fn run_benchmark(
+    skill_name: &str,
+    iterations: u32,
+    input_str: &str,
+    skills_dir: &PathBuf,
+    output_format: &str,
+    config: &Config,
+) -> Result<()> {
+    use config::ResourceLimits;
+    use runtime::WasmRuntime;
+    use skill::LoadedSkill;
+    use std::time::Instant;
+
+    // Determine skill path
+    let skill_path = if std::path::Path::new(skill_name).exists() {
+        PathBuf::from(skill_name)
+    } else {
+        skills_dir.join(skill_name)
+    };
+
+    if !skill_path.exists() {
+        eprintln!("Error: Skill not found: {}", skill_path.display());
+        std::process::exit(1);
+    }
+
+    // Load skill
+    let skill = LoadedSkill::from_dir(&skill_path)?;
+
+    if skill.wasm_bytes.is_none() {
+        eprintln!("Error: Skill has no WASM module");
+        std::process::exit(1);
+    }
+
+    let input_json: serde_json::Value = serde_json::from_str(input_str)?;
+
+    println!("Benchmarking {} ({} iterations)...", skill.manifest.name, iterations);
+    println!();
+
+    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let limits = ResourceLimits::from_config(&config.runtime);
+
+    let mut durations: Vec<f64> = Vec::with_capacity(iterations as usize);
+
+    // Warm up (1 run)
+    let _ = wasm_runtime.execute(&skill, input_json.clone(), limits.clone()).await?;
+
+    // Benchmark runs
+    for i in 0..iterations {
+        if output_format == "text" && iterations > 10 && i % (iterations / 10) == 0 {
+            print!(".");
+            use std::io::Write;
+            std::io::stdout().flush().ok();
+        }
+
+        let start = Instant::now();
+        let _ = wasm_runtime.execute(&skill, input_json.clone(), limits.clone()).await?;
+        let duration = start.elapsed().as_secs_f64() * 1000.0; // Convert to ms
+        durations.push(duration);
+    }
+
+    if output_format == "text" && iterations > 10 {
+        println!();
+        println!();
+    }
+
+    // Calculate statistics
+    durations.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+    let sum: f64 = durations.iter().sum();
+    let mean = sum / durations.len() as f64;
+    let min = durations.first().copied().unwrap_or(0.0);
+    let max = durations.last().copied().unwrap_or(0.0);
+
+    let p50_idx = (durations.len() as f64 * 0.50) as usize;
+    let p95_idx = (durations.len() as f64 * 0.95) as usize;
+    let p99_idx = (durations.len() as f64 * 0.99) as usize;
+
+    let p50 = durations.get(p50_idx).copied().unwrap_or(0.0);
+    let p95 = durations.get(p95_idx).copied().unwrap_or(0.0);
+    let p99 = durations.get(p99_idx).copied().unwrap_or(0.0);
+
+    if output_format == "json" {
+        let result = serde_json::json!({
+            "skill": skill.manifest.name,
+            "iterations": iterations,
+            "min_ms": min,
+            "max_ms": max,
+            "mean_ms": mean,
+            "p50_ms": p50,
+            "p95_ms": p95,
+            "p99_ms": p99,
+        });
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        println!("Benchmark Results");
+        println!("-----------------");
+        println!("Iterations: {}", iterations);
+        println!();
+        println!("Latency (ms):");
+        println!("  Min:  {:.3}", min);
+        println!("  Max:  {:.3}", max);
+        println!("  Mean: {:.3}", mean);
+        println!("  p50:  {:.3}", p50);
+        println!("  p95:  {:.3}", p95);
+        println!("  p99:  {:.3}", p99);
+        println!();
+        println!("Throughput: {:.1} executions/sec", 1000.0 / mean);
+    }
+
+    Ok(())
+}
+
+async fn run_repl(
+    skill_name: &str,
+    skills_dir: &PathBuf,
+    config: &Config,
+) -> Result<()> {
+    use config::ResourceLimits;
+    use runtime::WasmRuntime;
+    use skill::LoadedSkill;
+    use std::io::{BufRead, Write};
+
+    // Determine skill path
+    let skill_path = if std::path::Path::new(skill_name).exists() {
+        PathBuf::from(skill_name)
+    } else {
+        skills_dir.join(skill_name)
+    };
+
+    if !skill_path.exists() {
+        eprintln!("Error: Skill not found: {}", skill_path.display());
+        std::process::exit(1);
+    }
+
+    // Load skill
+    let skill = LoadedSkill::from_dir(&skill_path)?;
+
+    if skill.wasm_bytes.is_none() {
+        eprintln!("Error: Skill has no WASM module");
+        std::process::exit(1);
+    }
+
+    println!("OpenSkills REPL - {}", skill.manifest.name);
+    println!("Type JSON input and press Enter to execute.");
+    println!("Commands: .help, .schema, .clear, .exit");
+    println!();
+
+    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let limits = ResourceLimits::from_config(&config.runtime);
+
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+
+    loop {
+        print!("> ");
+        stdout.flush().ok();
+
+        let mut line = String::new();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) => break, // EOF
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("Error reading input: {}", e);
+                continue;
+            }
+        }
+
+        let line = line.trim();
+
+        if line.is_empty() {
+            continue;
+        }
+
+        // Handle commands
+        if line.starts_with('.') {
+            match line {
+                ".help" | ".h" => {
+                    println!("Commands:");
+                    println!("  .help, .h     Show this help");
+                    println!("  .schema, .s   Show input schema");
+                    println!("  .clear, .c    Clear screen");
+                    println!("  .exit, .q     Exit REPL");
+                    println!();
+                    println!("Enter JSON input to execute the skill.");
+                }
+                ".schema" | ".s" => {
+                    if skill.manifest.input_schema.is_null() {
+                        println!("No input schema defined");
+                    } else {
+                        println!("{}", serde_json::to_string_pretty(&skill.manifest.input_schema)?);
+                    }
+                }
+                ".clear" | ".c" => {
+                    print!("\x1B[2J\x1B[1;1H"); // ANSI clear screen
+                    stdout.flush().ok();
+                }
+                ".exit" | ".quit" | ".q" => {
+                    break;
+                }
+                _ => {
+                    println!("Unknown command: {}", line);
+                    println!("Type .help for available commands");
+                }
+            }
+            continue;
+        }
+
+        // Try to parse as JSON
+        let input_json: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("Invalid JSON: {}", e);
+                continue;
+            }
+        };
+
+        // Execute skill
+        let start = std::time::Instant::now();
+        match wasm_runtime.execute(&skill, input_json, limits.clone()).await {
+            Ok(result) => {
+                let duration = start.elapsed();
+
+                if result.status == "ok" {
+                    if let Some(output) = result.output {
+                        println!("{}", serde_json::to_string_pretty(&output)?);
+                    }
+                } else {
+                    eprintln!("Error: {}", result.error.unwrap_or_default());
+                }
+
+                println!("({:.2}ms)", duration.as_secs_f64() * 1000.0);
+            }
+            Err(e) => {
+                eprintln!("Execution error: {}", e);
+            }
+        }
+        println!();
+    }
+
+    println!("Goodbye!");
+    Ok(())
+}

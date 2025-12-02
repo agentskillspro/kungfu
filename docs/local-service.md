@@ -80,13 +80,17 @@ Response body:
       {"path": "src/cache.ts", "line": 218, "snippet": "..."}
     ]
   },
+  "stdout": "{\"results\":[...]}",
+  "stderr": "",
+  "exit_code": 0,
+  "duration_ms": 523,
   "metadata": {
-    "duration_ms": 523,
-    "cost": 0.0001,
-    "logs": ["searched 132 files"]
+    "duration_ms": 523
   }
 }
 ```
+
+The registry validates `arguments` and parsed stdout against each skill’s JSON Schemas. Invalid payloads return `400` responses so wrappers can ask the model to retry with corrected parameters.
 
 ### `GET /v1/skills/content`
 Streams a file from a skill package to replicate Claude's `bash: cat ...` behavior.
@@ -97,9 +101,20 @@ Query parameters:
 |------|-------------|
 | `skill` | Skill identifier (`name` from frontmatter) |
 | `path` | Relative path inside the skill directory (e.g., `SKILL.md`, `reference/forms.md`) |
-| `range` *(optional)* | Byte range for partial reads if you want to mimic `head`/`tail` commands |
+| `range` *(optional)* | Byte range encoded as `start:end` to mimic `head`/`tail` |
 
-The response includes the file contents plus metadata such as checksum and size. The wrapper decides when to call this endpoint based on tool-call context.
+Response body:
+```json
+{
+  "path": "SKILL.md",
+  "content": "# ...",
+  "size": 4096,
+  "range": {"start": 0, "end": 2048},
+  "checksum": "ab12cd..."
+}
+```
+
+Checksums help wrappers verify integrity when streaming large files in chunks.
 
 ### `POST /v1/skills/execute-script`
 Runs a script from the `scripts/` subdirectory with structured parameters.

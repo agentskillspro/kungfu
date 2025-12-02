@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "name": "demo-echo",
+  "description": "Echoes the JSON arguments passed to it. Use for testing the local skills service.",
   "input_schema": {
     "type": "object",
     "properties": {
