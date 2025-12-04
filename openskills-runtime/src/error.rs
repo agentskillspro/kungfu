@@ -54,6 +54,22 @@ pub enum Error {
 
     #[error("Internal error: {0}")]
     Internal(String),
+
+    // Management operation errors
+    #[error("Skill already exists: {0}")]
+    SkillExists(String),
+
+    #[error("Invalid path: {0}")]
+    InvalidPath(String),
+
+    #[error("File too large: {0} bytes (max: {1} bytes)")]
+    FileTooLarge(usize, usize),
+
+    #[error("Invalid file type: {0}")]
+    InvalidFileType(String),
+
+    #[error("Upload error: {0}")]
+    Upload(String),
 }
 
 /// API error response format
@@ -86,6 +102,16 @@ impl IntoResponse for Error {
             Error::WasmRuntime(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "WASM_RUNTIME_ERROR", self.to_string())
             }
+            // Management operation errors
+            Error::SkillExists(_) => (StatusCode::CONFLICT, "SKILL_EXISTS", self.to_string()),
+            Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "INVALID_PATH", self.to_string()),
+            Error::FileTooLarge(_, _) => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", self.to_string())
+            }
+            Error::InvalidFileType(_) => {
+                (StatusCode::UNSUPPORTED_MEDIA_TYPE, "INVALID_FILE_TYPE", self.to_string())
+            }
+            Error::Upload(_) => (StatusCode::BAD_REQUEST, "UPLOAD_ERROR", self.to_string()),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", self.to_string()),
         };
 

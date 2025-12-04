@@ -211,6 +211,78 @@ impl SkillRegistry {
 
         Ok(())
     }
+
+    // ========== Management CRUD Operations ==========
+
+    /// Check if a skill exists by name
+    pub fn exists(&self, name: &str) -> bool {
+        self.skills.read().contains_key(name)
+    }
+
+    /// Get the skills directory path
+    pub fn skills_dir(&self) -> &Path {
+        &self.skills_dir
+    }
+
+    /// Add a new skill to the registry
+    ///
+    /// Returns an error if a skill with the same name already exists.
+    pub fn add(&self, skill: LoadedSkill) -> Result<()> {
+        let name = skill.manifest.name.clone();
+
+        let mut skills = self.skills.write();
+        if skills.contains_key(&name) {
+            return Err(Error::SkillExists(name));
+        }
+
+        info!(skill = %name, "Added new skill to registry");
+        skills.insert(name, Arc::new(skill));
+        Ok(())
+    }
+
+    /// Remove a skill from the registry
+    ///
+    /// Returns the removed skill, or an error if not found.
+    /// Note: This only removes from registry, does not delete files.
+    pub fn remove(&self, name: &str) -> Result<Arc<LoadedSkill>> {
+        let mut skills = self.skills.write();
+        skills
+            .remove(name)
+            .ok_or_else(|| Error::SkillNotFound(name.to_string()))
+    }
+
+    /// Force reload a specific skill from disk
+    ///
+    /// Unlike `reload`, this will reload even if the skill path changed.
+    pub fn force_reload(&self, name: &str) -> Result<()> {
+        let skill = self.get(name).ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
+        let new_skill = LoadedSkill::from_dir(&skill.path)?;
+
+        let mut skills = self.skills.write();
+        info!(skill = %name, "Force reloaded skill");
+        skills.insert(name.to_string(), Arc::new(new_skill));
+
+        Ok(())
+    }
+
+    /// Load a skill from a directory and add it to the registry
+    ///
+    /// This is useful for adding newly created skills.
+    pub fn load_and_add(&self, skill_dir: &Path) -> Result<Arc<LoadedSkill>> {
+        let skill = LoadedSkill::from_dir(skill_dir)?;
+        let name = skill.manifest.name.clone();
+
+        let mut skills = self.skills.write();
+        if skills.contains_key(&name) {
+            return Err(Error::SkillExists(name));
+        }
+
+        let skill_arc = Arc::new(skill);
+        info!(skill = %name, path = %skill_dir.display(), "Loaded and added new skill");
+        skills.insert(name, skill_arc.clone());
+
+        Ok(skill_arc)
+    }
 }
 
 /// Find the skill directory containing a changed file

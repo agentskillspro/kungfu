@@ -1,11 +1,11 @@
 //! HTTP server with REST API for skill operations
 
 use axum::{
-    extract::{Query, Request, State},
+    extract::{Path, Query, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_governor::GovernorLayer;
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tokio::signal;
 use tracing::{info, warn};
@@ -75,6 +76,8 @@ pub struct ServerConfig {
     pub enable_metrics: bool,
     /// Optional audit log file path
     pub audit_file: Option<PathBuf>,
+    /// Optional directory for static files (Vue frontend)
+    pub static_dir: Option<PathBuf>,
 }
 
 /// Shared application state
@@ -229,11 +232,18 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
 
     // Build protected API routes (require auth if API key is set)
     let mut api_routes = Router::new()
+        // Existing routes
         .route("/skills", get(list_skills))
         .route("/skills/execute", post(execute_skill))
         .route("/skills/execute-script", post(execute_script))
         .route("/skills/content", get(get_content))
         .route("/skills/validate", post(validate_skill))
+        // Management CRUD routes
+        .route("/skills", post(create_skill))
+        .route("/skills/:name", get(get_skill_details))
+        .route("/skills/:name", delete(delete_skill))
+        .route("/skills/:name/content", put(update_skill_content))
+        .route("/skills/:name/files", get(list_skill_files))
         .route_layer(middleware::from_fn_with_state(state.clone(), api_key_auth));
 
     // Apply rate limiting if configured
@@ -270,6 +280,22 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     // Add metrics endpoint if enabled
     if server_config.enable_metrics {
         app = app.route("/metrics", get(metrics_handler));
+    }
+
+    // Serve Vue frontend static files if configured
+    if let Some(ref static_path) = server_config.static_dir {
+        if static_path.exists() {
+            // ServeDir handles static files, with index.html fallback for SPA routing
+            let serve_dir = ServeDir::new(static_path)
+                .not_found_service(ServeFile::new(static_path.join("index.html")));
+
+            // Serve frontend at /ui path only (not as root fallback to avoid API conflicts)
+            app = app.nest_service("/ui", serve_dir);
+
+            info!(path = %static_path.display(), "Static file serving enabled at /ui");
+        } else {
+            warn!(path = %static_path.display(), "Static directory does not exist");
+        }
     }
 
     // Add middleware
@@ -939,6 +965,329 @@ async fn validate_skill(
         errors,
         warnings,
     })
+}
+
+// ============================================================================
+// Management CRUD Handlers
+// ============================================================================
+
+/// A file to be created with the skill
+#[derive(Debug, Deserialize)]
+struct SkillFile {
+    path: String,
+    content: String,
+}
+
+/// Request body for creating a new skill
+#[derive(Debug, Deserialize)]
+struct CreateSkillRequest {
+    name: String,
+    description: String,
+    #[serde(default)]
+    input_schema: serde_json::Value,
+    #[serde(default)]
+    output_schema: Option<serde_json::Value>,
+    #[serde(default)]
+    instructions: String,
+    /// Additional files to create (scripts, resources, etc.)
+    #[serde(default)]
+    files: Vec<SkillFile>,
+    /// Execution configuration
+    #[serde(default)]
+    execution: Option<ExecutionConfig>,
+}
+
+/// Execution configuration for skill.json
+#[derive(Debug, Deserialize, Serialize)]
+struct ExecutionConfig {
+    #[serde(rename = "type")]
+    exec_type: String,
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default = "default_timeout")]
+    timeout_ms: u64,
+}
+
+fn default_timeout() -> u64 {
+    30000
+}
+
+/// Response for skill creation
+#[derive(Debug, Serialize)]
+struct CreateSkillResponse {
+    name: String,
+    path: String,
+    created: bool,
+    files_created: usize,
+}
+
+/// POST /v1/skills - Create a new skill
+async fn create_skill(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<CreateSkillRequest>,
+) -> std::result::Result<Json<CreateSkillResponse>, Error> {
+    use crate::management::{generate_skill_md, validate_skill_name, validate_skill_path};
+
+    // Validate skill name
+    validate_skill_name(&request.name)?;
+
+    // Check if skill already exists
+    if state.registry.exists(&request.name) {
+        return Err(Error::SkillExists(request.name.clone()));
+    }
+
+    // Validate all file paths before creating anything
+    for file in &request.files {
+        validate_skill_path(&file.path)?;
+    }
+
+    // Create skill directory
+    let skill_dir = state.registry.skills_dir().join(&request.name);
+    std::fs::create_dir_all(&skill_dir)?;
+    std::fs::create_dir_all(skill_dir.join("scripts"))?;
+
+    let mut files_created = 1; // SKILL.md
+
+    // Generate and write SKILL.md
+    let skill_md_content = generate_skill_md(
+        &request.name,
+        &request.description,
+        Some(&request.input_schema),
+        request.output_schema.as_ref(),
+        &request.instructions,
+    );
+    std::fs::write(skill_dir.join("SKILL.md"), &skill_md_content)?;
+
+    // Write skill.json if execution config is provided
+    if let Some(ref exec_config) = request.execution {
+        let skill_json = serde_json::json!({
+            "version": 1,
+            "name": request.name,
+            "description": request.description,
+            "input_schema": request.input_schema,
+            "output_schema": request.output_schema,
+            "execution": {
+                "type": exec_config.exec_type,
+                "command": exec_config.command,
+                "timeout_ms": exec_config.timeout_ms
+            }
+        });
+        let skill_json_content = serde_json::to_string_pretty(&skill_json)
+            .map_err(|e| Error::Internal(format!("Failed to serialize skill.json: {}", e)))?;
+        std::fs::write(skill_dir.join("skill.json"), skill_json_content)?;
+        files_created += 1;
+    }
+
+    // Write additional files (scripts, resources, etc.)
+    for file in &request.files {
+        let file_path = skill_dir.join(&file.path);
+
+        // Create parent directories if needed
+        if let Some(parent) = file_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        std::fs::write(&file_path, &file.content)?;
+
+        // Set executable permissions for scripts (Unix only)
+        #[cfg(unix)]
+        if file.path.starts_with("scripts/") {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&file_path)?.permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&file_path, perms)?;
+        }
+
+        files_created += 1;
+    }
+
+    // Load and register the new skill
+    state.registry.load_and_add(&skill_dir)?;
+
+    info!(skill = %request.name, files = files_created, "Created new skill");
+
+    Ok(Json(CreateSkillResponse {
+        name: request.name,
+        path: skill_dir.to_string_lossy().to_string(),
+        created: true,
+        files_created,
+    }))
+}
+
+/// Response for skill details
+#[derive(Debug, Serialize)]
+struct SkillDetailsResponse {
+    name: String,
+    description: String,
+    path: String,
+    runtime_type: String,
+    input_schema: serde_json::Value,
+    output_schema: Option<serde_json::Value>,
+    instructions: String,
+    files: Vec<crate::management::FileInfo>,
+}
+
+/// GET /v1/skills/{name} - Get detailed skill information
+async fn get_skill_details(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> std::result::Result<Json<SkillDetailsResponse>, Error> {
+    use crate::management::list_skill_files;
+    use crate::skill::RuntimeType;
+
+    let skill = state
+        .registry
+        .get(&name)
+        .ok_or_else(|| Error::SkillNotFound(name.clone()))?;
+
+    let files = list_skill_files(&skill.path)?;
+
+    let runtime_type = match skill.runtime_type {
+        RuntimeType::Script => "script",
+        RuntimeType::Wasm => "wasm",
+        RuntimeType::None => "none",
+    };
+
+    Ok(Json(SkillDetailsResponse {
+        name: skill.manifest.name.clone(),
+        description: skill.manifest.description.clone(),
+        path: skill.path.to_string_lossy().to_string(),
+        runtime_type: runtime_type.to_string(),
+        input_schema: skill.manifest.input_schema.clone(),
+        output_schema: skill.manifest.output_schema.clone(),
+        instructions: skill.instructions.clone(),
+        files,
+    }))
+}
+
+/// Response for skill deletion
+#[derive(Debug, Serialize)]
+struct DeleteSkillResponse {
+    name: String,
+    deleted: bool,
+    files_removed: usize,
+}
+
+/// DELETE /v1/skills/{name} - Delete a skill
+async fn delete_skill(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> std::result::Result<Json<DeleteSkillResponse>, Error> {
+    use crate::management::count_files_recursive;
+
+    // Get skill and verify it exists
+    let skill = state.registry.remove(&name)?;
+
+    // Safety check: ensure path is within skills_dir
+    let canonical_skill = skill.path.canonicalize()?;
+    let canonical_skills = state.registry.skills_dir().canonicalize()?;
+
+    if !canonical_skill.starts_with(&canonical_skills) {
+        return Err(Error::InvalidPath(
+            "Skill path outside skills directory".into(),
+        ));
+    }
+
+    // Count and remove files
+    let files_count = count_files_recursive(&canonical_skill)?;
+    std::fs::remove_dir_all(&canonical_skill)?;
+
+    info!(skill = %name, files = files_count, "Deleted skill");
+
+    Ok(Json(DeleteSkillResponse {
+        name,
+        deleted: true,
+        files_removed: files_count,
+    }))
+}
+
+/// Request body for updating skill content
+#[derive(Debug, Deserialize)]
+struct UpdateContentRequest {
+    path: String,
+    content: String,
+}
+
+/// Response for content update
+#[derive(Debug, Serialize)]
+struct UpdateContentResponse {
+    path: String,
+    updated: bool,
+    bytes_written: usize,
+}
+
+/// PUT /v1/skills/{name}/content - Update a file within a skill
+async fn update_skill_content(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Json(request): Json<UpdateContentRequest>,
+) -> std::result::Result<Json<UpdateContentResponse>, Error> {
+    use crate::management::{validate_file_content, validate_skill_path};
+
+    // Get skill
+    let skill = state
+        .registry
+        .get(&name)
+        .ok_or_else(|| Error::SkillNotFound(name.clone()))?;
+
+    // Validate path
+    validate_skill_path(&request.path)?;
+
+    // Validate content
+    validate_file_content(&request.path, request.content.as_bytes())?;
+
+    // If updating SKILL.md, validate frontmatter
+    if request.path == "SKILL.md" {
+        use crate::skill::parse_frontmatter;
+        parse_frontmatter(&request.content)?;
+    }
+
+    // Resolve full path and create parent directories
+    let file_path = skill.path.join(&request.path);
+    if let Some(parent) = file_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    // Write content
+    let bytes = request.content.as_bytes().len();
+    std::fs::write(&file_path, &request.content)?;
+
+    // Set executable permissions for scripts (Unix only)
+    #[cfg(unix)]
+    if request.path.starts_with("scripts/") {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&file_path)?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&file_path, perms)?;
+    }
+
+    // Trigger registry reload
+    state.registry.force_reload(&name)?;
+
+    info!(skill = %name, path = %request.path, bytes = bytes, "Updated skill content");
+
+    Ok(Json(UpdateContentResponse {
+        path: request.path,
+        updated: true,
+        bytes_written: bytes,
+    }))
+}
+
+/// GET /v1/skills/{name}/files - List all files in a skill
+async fn list_skill_files(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> std::result::Result<Json<Vec<crate::management::FileInfo>>, Error> {
+    use crate::management::list_skill_files as list_files;
+
+    let skill = state
+        .registry
+        .get(&name)
+        .ok_or_else(|| Error::SkillNotFound(name.clone()))?;
+
+    let files = list_files(&skill.path)?;
+
+    Ok(Json(files))
 }
 
 // ============================================================================

@@ -14,6 +14,7 @@ mod audit;
 mod config;
 mod error;
 mod hostfn;
+mod management;
 mod pkgmgr;
 mod registry;
 mod runtime;
@@ -93,6 +94,10 @@ enum Commands {
         /// Audit log file path (enables audit logging)
         #[arg(long)]
         audit_file: Option<PathBuf>,
+
+        /// Directory containing static files for web UI (serves at /ui)
+        #[arg(long)]
+        static_dir: Option<PathBuf>,
     },
 
     /// Execute a skill directly
@@ -315,6 +320,7 @@ async fn main() -> Result<()> {
             rate_limit_burst,
             metrics,
             audit_file,
+            static_dir,
         } => {
             // Build TLS config if both cert and key are provided
             let tls = match (tls_cert, tls_key) {
@@ -377,6 +383,7 @@ async fn main() -> Result<()> {
                 rate_limit: rate_limit_config,
                 enable_metrics: metrics,
                 audit_file,
+                static_dir,
             })
             .await?;
         }
