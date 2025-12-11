@@ -5,6 +5,8 @@
 //! - search: Search skills by name/description
 //! - install: Download and install skills
 //! - list: List installed skills
+//!
+//! Supports multiple registries with priority ordering and authentication.
 
 use rusqlite::{params, Connection, Result as SqliteResult};
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig};
 use crate::error::{Error, Result};
 
 /// Default registry URL
@@ -31,49 +34,182 @@ pub struct SkillEntry {
     pub published_at: String,
     pub tags: Vec<String>,
     pub dependencies: Vec<String>,
+    /// Whether the skill is verified
+    #[serde(default)]
+    pub verified: bool,
+    /// Timestamp when skill was verified
+    #[serde(default)]
+    pub verified_at: Option<String>,
+    /// Who verified the skill
+    #[serde(default)]
+    pub verified_by: Option<String>,
+    /// Source registry name (populated during search)
+    #[serde(default)]
+    pub source_registry: Option<String>,
+    /// Source repository URL
+    #[serde(default)]
+    pub source_repo: Option<String>,
+}
+
+/// Registry state for a single registry
+pub struct RegistryState {
+    /// Registry configuration
+    pub config: RegistryConfig,
+    /// Path to index database for this registry
+    pub index_path: PathBuf,
 }
 
 /// Package manager state
 pub struct PackageManager {
     /// Path to config directory (~/.openskills)
-    #[allow(dead_code)]
     config_dir: PathBuf,
-    /// Path to index database
-    index_path: PathBuf,
     /// Path to installed skills
     skills_dir: PathBuf,
-    /// Registry URL
-    registry_url: String,
+    /// Multiple registry configurations (sorted by priority, highest first)
+    registries: Vec<RegistryState>,
+    /// Authentication configuration
+    auth_config: AuthConfig,
+    /// HTTP client for requests
+    client: reqwest::Client,
 }
 
 impl PackageManager {
-    /// Create a new package manager instance
+    /// Create a new package manager instance with default configuration
     pub fn new() -> Result<Self> {
+        Self::from_config(&Config::default())
+    }
+
+    /// Create a package manager from configuration
+    pub fn from_config(config: &Config) -> Result<Self> {
         let home = dirs::home_dir()
             .ok_or_else(|| Error::Config("Could not determine home directory".to_string()))?;
 
         let config_dir = home.join(".openskills");
-        let index_path = config_dir.join("index.db");
         let skills_dir = config_dir.join("skills");
 
         // Create directories if needed
         fs::create_dir_all(&config_dir)?;
         fs::create_dir_all(&skills_dir)?;
 
+        // Sort registries by priority (descending - higher priority first)
+        let mut registry_configs: Vec<_> = config
+            .registry
+            .iter()
+            .filter(|r| r.enabled)
+            .cloned()
+            .collect();
+        registry_configs.sort_by(|a, b| b.priority.cmp(&a.priority));
+
+        // If no registries configured, use default
+        if registry_configs.is_empty() {
+            registry_configs.push(RegistryConfig::default());
+        }
+
+        // Initialize registry states
+        let registries: Vec<RegistryState> = registry_configs
+            .into_iter()
+            .map(|cfg| {
+                let index_path = config_dir.join(format!("index-{}.db", cfg.name));
+                RegistryState {
+                    config: cfg,
+                    index_path,
+                }
+            })
+            .collect();
+
+        // Create HTTP client
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .user_agent("openskills-runtime/0.1")
+            .build()
+            .map_err(|e| Error::Internal(format!("Failed to create HTTP client: {}", e)))?;
+
         Ok(Self {
             config_dir,
-            index_path,
             skills_dir,
-            registry_url: DEFAULT_REGISTRY.to_string(),
+            registries,
+            auth_config: config.auth.clone(),
+            client,
         })
     }
 
-    /// Initialize or open the index database
-    fn open_index(&self) -> Result<Connection> {
-        let conn = Connection::open(&self.index_path)
+    /// Get authorization header for a registry
+    fn get_auth_header(&self, registry: &RegistryConfig) -> Option<String> {
+        match registry.auth {
+            RegistryAuthType::None => None,
+            RegistryAuthType::Github => {
+                // Try config first, then environment variable
+                self.auth_config
+                    .github_token
+                    .as_ref()
+                    .filter(|t| !t.is_empty())
+                    .cloned()
+                    .or_else(|| std::env::var("GITHUB_TOKEN").ok())
+                    .map(|token| format!("Bearer {}", token))
+            }
+            RegistryAuthType::ApiKey => registry.auth_key_name.as_ref().and_then(|key_name| {
+                self.auth_config
+                    .api_keys
+                    .get(key_name)
+                    .filter(|v| !v.is_empty())
+                    .cloned()
+                    .or_else(|| {
+                        // OPENSKILLS_AUTH_ACME_REGISTRY for key_name "acme-registry"
+                        let env_name = format!(
+                            "OPENSKILLS_AUTH_{}",
+                            key_name.to_uppercase().replace('-', "_")
+                        );
+                        std::env::var(&env_name).ok()
+                    })
+                    .map(|key| format!("Bearer {}", key))
+            }),
+        }
+    }
+
+    /// Create a request with appropriate auth headers
+    async fn authenticated_get(&self, registry: &RegistryConfig, url: &str) -> Result<reqwest::Response> {
+        let mut request = self.client.get(url);
+
+        if let Some(auth_header) = self.get_auth_header(registry) {
+            request = request.header("Authorization", auth_header);
+        }
+
+        request = request.header("Accept", "application/octet-stream");
+
+        let response = request
+            .send()
+            .await
+            .map_err(|e| Error::Internal(format!("Request failed: {}", e)))?;
+
+        // Handle auth errors specifically
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(Error::Internal(format!(
+                "Authentication failed for registry '{}'. Check your credentials.",
+                registry.name
+            )));
+        }
+
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            return Err(Error::Internal(format!(
+                "Access denied to registry '{}'. Check repository permissions.",
+                registry.name
+            )));
+        }
+
+        Ok(response)
+    }
+
+    /// Get list of configured registries
+    pub fn list_registries(&self) -> Vec<&RegistryConfig> {
+        self.registries.iter().map(|r| &r.config).collect()
+    }
+
+    /// Initialize or open the index database at the given path
+    fn open_index_at(&self, index_path: &Path) -> Result<Connection> {
+        let conn = Connection::open(index_path)
             .map_err(|e| Error::Internal(format!("Failed to open index: {}", e)))?;
 
-        // Create tables if they don't exist
+        // Create tables if they don't exist (with new verified fields)
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS skills (
@@ -87,14 +223,19 @@ impl PackageManager {
                 downloads INTEGER DEFAULT 0,
                 published_at TEXT,
                 tags TEXT,
-                dependencies TEXT
+                dependencies TEXT,
+                verified INTEGER DEFAULT 0,
+                verified_at TEXT,
+                verified_by TEXT,
+                source_repo TEXT
             );
 
             CREATE TABLE IF NOT EXISTS installed (
                 name TEXT PRIMARY KEY,
                 version TEXT NOT NULL,
                 installed_at TEXT NOT NULL,
-                pinned INTEGER DEFAULT 0
+                pinned INTEGER DEFAULT 0,
+                source_registry TEXT
             );
 
             CREATE TABLE IF NOT EXISTS metadata (
@@ -116,88 +257,195 @@ impl PackageManager {
         Ok(conn)
     }
 
-    /// Sync the index from the registry
+    /// Open the installed skills database (in config dir)
+    fn open_installed_db(&self) -> Result<Connection> {
+        let installed_path = self.config_dir.join("installed.db");
+        self.open_index_at(&installed_path)
+    }
+
+    /// Sync the index from all registries
     pub async fn update(&self) -> Result<UpdateResult> {
-        println!("Updating skill index from {}...", self.registry_url);
+        let mut total_skills = 0;
+        let mut registries_updated = 0;
+        let mut registries_failed = Vec::new();
 
-        // Download index.db from registry
-        let index_url = format!("{}/index.db", self.registry_url);
+        for registry in &self.registries {
+            println!("Updating registry '{}'...", registry.config.name);
 
-        let client = reqwest::Client::new();
-        let response = client.get(&index_url).send().await;
-
-        match response {
-            Ok(resp) if resp.status().is_success() => {
-                let bytes = resp.bytes().await
-                    .map_err(|e| Error::Internal(format!("Failed to download index: {}", e)))?;
-
-                // Write to temp file first, then rename
-                let temp_path = self.index_path.with_extension("tmp");
-                fs::write(&temp_path, &bytes)?;
-                fs::rename(&temp_path, &self.index_path)?;
-
-                let conn = self.open_index()?;
-                let count: i64 = conn
-                    .query_row("SELECT COUNT(*) FROM skills", [], |row| row.get(0))
-                    .unwrap_or(0);
-
-                // Update last sync time
-                conn.execute(
-                    "INSERT OR REPLACE INTO metadata (key, value) VALUES ('last_sync', datetime('now'))",
-                    [],
-                ).ok();
-
-                Ok(UpdateResult {
-                    skills_count: count as usize,
-                    success: true,
-                })
-            }
-            Ok(resp) => {
-                Err(Error::Internal(format!(
-                    "Registry returned status: {}",
-                    resp.status()
-                )))
-            }
-            Err(e) => {
-                // If registry is not available, check if we have a local index
-                if self.index_path.exists() {
-                    println!("Warning: Could not reach registry, using cached index");
-                    let conn = self.open_index()?;
-                    let count: i64 = conn
-                        .query_row("SELECT COUNT(*) FROM skills", [], |row| row.get(0))
-                        .unwrap_or(0);
-
-                    Ok(UpdateResult {
-                        skills_count: count as usize,
-                        success: false,
-                    })
-                } else {
-                    Err(Error::Internal(format!(
-                        "Could not reach registry and no cached index: {}",
-                        e
-                    )))
+            match self.update_single_registry(registry).await {
+                Ok(count) => {
+                    total_skills += count;
+                    registries_updated += 1;
+                    println!("  {} skills from '{}'", count, registry.config.name);
+                }
+                Err(e) => {
+                    if registry.index_path.exists() {
+                        println!(
+                            "  Warning: Could not update '{}', using cache: {}",
+                            registry.config.name, e
+                        );
+                        if let Ok(count) = self.count_skills_in_index(&registry.index_path) {
+                            total_skills += count;
+                        }
+                    } else {
+                        println!("  Error: Failed to update '{}': {}", registry.config.name, e);
+                        registries_failed.push(registry.config.name.clone());
+                    }
                 }
             }
         }
+
+        Ok(UpdateResult {
+            skills_count: total_skills,
+            success: registries_failed.is_empty(),
+            registries_updated,
+            registries_failed,
+        })
     }
 
-    /// Search skills by query
-    pub fn search(&self, query: &str) -> Result<Vec<SkillEntry>> {
-        let conn = self.open_index()?;
+    /// Update a specific registry by name
+    pub async fn update_registry(&self, name: &str) -> Result<usize> {
+        let registry = self
+            .registries
+            .iter()
+            .find(|r| r.config.name == name)
+            .ok_or_else(|| Error::Internal(format!("Registry '{}' not found", name)))?;
 
-        // Try FTS search first
+        self.update_single_registry(registry).await
+    }
+
+    /// Update a single registry
+    async fn update_single_registry(&self, registry: &RegistryState) -> Result<usize> {
+        // Build index URL (for GitHub raw: {base_url}/index.db)
+        let index_url = format!("{}/index.db", registry.config.url.trim_end_matches('/'));
+
+        let response = self.authenticated_get(&registry.config, &index_url).await?;
+
+        if !response.status().is_success() {
+            return Err(Error::Internal(format!(
+                "Registry '{}' returned status: {}",
+                registry.config.name,
+                response.status()
+            )));
+        }
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| Error::Internal(format!("Failed to download index: {}", e)))?;
+
+        // Atomic update: write temp, then rename
+        let temp_path = registry.index_path.with_extension("tmp");
+        fs::write(&temp_path, &bytes)?;
+        fs::rename(&temp_path, &registry.index_path)?;
+
+        self.count_skills_in_index(&registry.index_path)
+    }
+
+    /// Count skills in an index database
+    fn count_skills_in_index(&self, index_path: &Path) -> Result<usize> {
+        let conn = self.open_index_at(index_path)?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM skills", [], |row| row.get(0))
+            .unwrap_or(0);
+
+        // Update last sync time
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata (key, value) VALUES ('last_sync', datetime('now'))",
+            [],
+        )
+        .ok();
+
+        Ok(count as usize)
+    }
+
+    /// Search skills by query across all registries
+    pub fn search(&self, query: &str) -> Result<Vec<SkillEntry>> {
+        self.search_with_options(query, None, false)
+    }
+
+    /// Search only verified skills
+    pub fn search_verified(&self, query: &str) -> Result<Vec<SkillEntry>> {
+        self.search_with_options(query, None, true)
+    }
+
+    /// Search with options: registry filter and verified filter
+    pub fn search_with_options(
+        &self,
+        query: &str,
+        registry_filter: Option<&str>,
+        verified_only: bool,
+    ) -> Result<Vec<SkillEntry>> {
+        let mut all_results: std::collections::HashMap<String, SkillEntry> =
+            std::collections::HashMap::new();
+
+        // Search in priority order (higher priority registries first)
+        for registry in &self.registries {
+            // Apply registry filter if specified
+            if let Some(filter) = registry_filter {
+                if registry.config.name != filter {
+                    continue;
+                }
+            }
+
+            if !registry.index_path.exists() {
+                continue;
+            }
+
+            match self.search_single_registry(query, registry, verified_only) {
+                Ok(results) => {
+                    for mut skill in results {
+                        skill.source_registry = Some(registry.config.name.clone());
+                        // Only add if not already found (higher priority wins)
+                        all_results.entry(skill.name.clone()).or_insert(skill);
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "Warning: Failed to search registry '{}': {}",
+                        registry.config.name, e
+                    );
+                }
+            }
+        }
+
+        let mut results: Vec<_> = all_results.into_values().collect();
+        results.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+        Ok(results)
+    }
+
+    /// Search a single registry
+    fn search_single_registry(
+        &self,
+        query: &str,
+        registry: &RegistryState,
+        verified_only: bool,
+    ) -> Result<Vec<SkillEntry>> {
+        let conn = self.open_index_at(&registry.index_path)?;
+
+        let verified_clause = if verified_only {
+            "AND verified = 1"
+        } else {
+            ""
+        };
+
+        let sql = format!(
+            r#"
+            SELECT name, version, description, author, license,
+                   checksum, download_url, downloads, published_at,
+                   tags, dependencies,
+                   COALESCE(verified, 0) as verified,
+                   verified_at, verified_by, source_repo
+            FROM skills
+            WHERE (name LIKE ?1 OR description LIKE ?1) {}
+            ORDER BY downloads DESC
+            LIMIT 50
+            "#,
+            verified_clause
+        );
+
         let mut stmt = conn
-            .prepare(
-                r#"
-                SELECT s.name, s.version, s.description, s.author, s.license,
-                       s.checksum, s.download_url, s.downloads, s.published_at,
-                       s.tags, s.dependencies
-                FROM skills s
-                WHERE s.name LIKE ?1 OR s.description LIKE ?1
-                ORDER BY s.downloads DESC
-                LIMIT 50
-                "#,
-            )
+            .prepare(&sql)
             .map_err(|e| Error::Internal(format!("Query failed: {}", e)))?;
 
         let pattern = format!("%{}%", query);
@@ -221,6 +469,11 @@ impl PackageManager {
                         .get::<_, String>(10)
                         .map(|s| s.split(',').map(|d| d.trim().to_string()).collect())
                         .unwrap_or_default(),
+                    verified: row.get::<_, i32>(11).unwrap_or(0) != 0,
+                    verified_at: row.get(12).ok(),
+                    verified_by: row.get(13).ok(),
+                    source_registry: None, // Set by caller
+                    source_repo: row.get(14).ok(),
                 })
             })
             .map_err(|e| Error::Internal(format!("Query failed: {}", e)))?;
@@ -230,16 +483,34 @@ impl PackageManager {
             .map_err(|e| Error::Internal(format!("Failed to collect results: {}", e)))
     }
 
-    /// Get info about a specific skill
+    /// Get info about a specific skill (searches all registries)
     pub fn info(&self, name: &str) -> Result<Option<SkillEntry>> {
-        let conn = self.open_index()?;
+        // Search in priority order, return first found
+        for registry in &self.registries {
+            if !registry.index_path.exists() {
+                continue;
+            }
+
+            if let Some(mut entry) = self.info_from_registry(name, registry)? {
+                entry.source_registry = Some(registry.config.name.clone());
+                return Ok(Some(entry));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Get info from a specific registry
+    fn info_from_registry(&self, name: &str, registry: &RegistryState) -> Result<Option<SkillEntry>> {
+        let conn = self.open_index_at(&registry.index_path)?;
 
         let mut stmt = conn
             .prepare(
                 r#"
                 SELECT name, version, description, author, license,
                        checksum, download_url, downloads, published_at,
-                       tags, dependencies
+                       tags, dependencies,
+                       COALESCE(verified, 0) as verified,
+                       verified_at, verified_by, source_repo
                 FROM skills WHERE name = ?
                 "#,
             )
@@ -264,6 +535,11 @@ impl PackageManager {
                     .get::<_, String>(10)
                     .map(|s| s.split(',').map(|d| d.trim().to_string()).collect())
                     .unwrap_or_default(),
+                verified: row.get::<_, i32>(11).unwrap_or(0) != 0,
+                verified_at: row.get(12).ok(),
+                verified_by: row.get(13).ok(),
+                source_registry: None,
+                source_repo: row.get(14).ok(),
             })
         });
 
@@ -347,11 +623,11 @@ impl PackageManager {
             }
         }
 
-        // Record installation
-        let conn = self.open_index()?;
+        // Record installation (with source registry tracking)
+        let conn = self.open_installed_db()?;
         conn.execute(
-            "INSERT OR REPLACE INTO installed (name, version, installed_at) VALUES (?, ?, datetime('now'))",
-            params![entry.name, entry.version],
+            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
+            params![entry.name, entry.version, entry.source_registry],
         ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
 
         println!("Installed {} version {}", entry.name, entry.version);
@@ -366,10 +642,10 @@ impl PackageManager {
 
     /// Get installed skill info
     pub fn get_installed(&self, name: &str) -> Result<Option<InstalledSkill>> {
-        let conn = self.open_index()?;
+        let conn = self.open_installed_db()?;
 
         let result = conn.query_row(
-            "SELECT name, version, installed_at, pinned FROM installed WHERE name = ?",
+            "SELECT name, version, installed_at, pinned, source_registry FROM installed WHERE name = ?",
             [name],
             |row| {
                 Ok(InstalledSkill {
@@ -377,6 +653,7 @@ impl PackageManager {
                     version: row.get(1)?,
                     installed_at: row.get(2)?,
                     pinned: row.get::<_, i32>(3)? != 0,
+                    source_registry: row.get(4).ok(),
                 })
             },
         );
@@ -390,10 +667,10 @@ impl PackageManager {
 
     /// List installed skills
     pub fn list_installed(&self) -> Result<Vec<InstalledSkill>> {
-        let conn = self.open_index()?;
+        let conn = self.open_installed_db()?;
 
         let mut stmt = conn
-            .prepare("SELECT name, version, installed_at, pinned FROM installed ORDER BY name")
+            .prepare("SELECT name, version, installed_at, pinned, source_registry FROM installed ORDER BY name")
             .map_err(|e| Error::Internal(format!("Query failed: {}", e)))?;
 
         let skills = stmt
@@ -403,6 +680,7 @@ impl PackageManager {
                     version: row.get(1)?,
                     installed_at: row.get(2)?,
                     pinned: row.get::<_, i32>(3)? != 0,
+                    source_registry: row.get(4).ok(),
                 })
             })
             .map_err(|e| Error::Internal(format!("Query failed: {}", e)))?;
@@ -425,7 +703,7 @@ impl PackageManager {
         }
 
         // Remove from database
-        let conn = self.open_index()?;
+        let conn = self.open_installed_db()?;
         conn.execute("DELETE FROM installed WHERE name = ?", [name])
             .map_err(|e| Error::Internal(format!("Failed to remove from database: {}", e)))?;
 
@@ -475,7 +753,7 @@ impl PackageManager {
 
     /// Pin a skill to its current version
     pub fn pin(&self, name: &str) -> Result<()> {
-        let conn = self.open_index()?;
+        let conn = self.open_installed_db()?;
 
         let rows = conn.execute(
             "UPDATE installed SET pinned = 1 WHERE name = ?",
@@ -491,7 +769,7 @@ impl PackageManager {
 
     /// Unpin a skill
     pub fn unpin(&self, name: &str) -> Result<()> {
-        let conn = self.open_index()?;
+        let conn = self.open_installed_db()?;
 
         let rows = conn.execute(
             "UPDATE installed SET pinned = 0 WHERE name = ?",
@@ -626,6 +904,10 @@ impl PackageManager {
 pub struct UpdateResult {
     pub skills_count: usize,
     pub success: bool,
+    /// Number of registries successfully updated
+    pub registries_updated: usize,
+    /// Names of registries that failed to update
+    pub registries_failed: Vec<String>,
 }
 
 /// Result of install operation
@@ -645,4 +927,6 @@ pub struct InstalledSkill {
     pub version: String,
     pub installed_at: String,
     pub pinned: bool,
+    /// Which registry this skill was installed from
+    pub source_registry: Option<String>,
 }

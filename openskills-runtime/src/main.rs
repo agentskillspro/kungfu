@@ -147,12 +147,24 @@ enum Commands {
     // ========== Package Manager Commands ==========
 
     /// Sync the skill registry index
-    Update,
+    Update {
+        /// Update only a specific registry
+        #[arg(long)]
+        registry: Option<String>,
+    },
 
     /// Search for skills
     Search {
         /// Search query
         query: String,
+
+        /// Show only verified skills
+        #[arg(long)]
+        verified: bool,
+
+        /// Search in a specific registry only
+        #[arg(long)]
+        registry: Option<String>,
     },
 
     /// Install a skill from the registry
@@ -163,6 +175,10 @@ enum Commands {
         /// Skip installing dependencies
         #[arg(long)]
         no_deps: bool,
+
+        /// Install from a specific registry
+        #[arg(long)]
+        registry: Option<String>,
     },
 
     /// Uninstall a skill
@@ -292,6 +308,144 @@ enum Commands {
         #[arg(short, long, default_value = "./skills")]
         skills_dir: PathBuf,
     },
+
+    // ========== Registry Management Commands ==========
+
+    /// Manage skill registries
+    #[command(subcommand)]
+    Registry(RegistryCommands),
+
+    /// Manage authentication for registries
+    #[command(subcommand)]
+    Auth(AuthCommands),
+}
+
+/// Registry management subcommands
+#[derive(Subcommand)]
+enum RegistryCommands {
+    /// List configured registries
+    List,
+
+    /// Show registry status (last sync, skill counts)
+    Status,
+
+    /// Add a new registry
+    Add {
+        /// Registry name (unique identifier)
+        name: String,
+
+        /// Registry URL (e.g., https://raw.githubusercontent.com/org/repo/main)
+        url: String,
+
+        /// Priority (higher = checked first, default: 50)
+        #[arg(long, default_value = "50")]
+        priority: u32,
+
+        /// Authentication type: none, github, api-key
+        #[arg(long, default_value = "none")]
+        auth: String,
+    },
+
+    /// Remove a registry
+    Remove {
+        /// Registry name
+        name: String,
+    },
+
+    /// Build index.db from a skills directory (for registry maintainers)
+    BuildIndex {
+        /// Directory containing skills
+        #[arg(long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Registry configuration file
+        #[arg(long)]
+        config: Option<PathBuf>,
+
+        /// Output path for index.db
+        #[arg(short, long, default_value = "./index.db")]
+        output: PathBuf,
+    },
+
+    /// Sync skills from whitelisted repositories (for registry maintainers)
+    Sync {
+        /// Path to whitelist.toml configuration
+        #[arg(long)]
+        whitelist: PathBuf,
+
+        /// Output directory for skills
+        #[arg(long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Sync only a specific source
+        #[arg(long)]
+        source: Option<String>,
+
+        /// Mark all synced skills as unverified
+        #[arg(long)]
+        mark_unverified: bool,
+
+        /// Force re-sync even if unchanged
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Mark a skill as verified or unverified (for registry maintainers)
+    Verify {
+        /// Skill name
+        skill: String,
+
+        /// Skills directory
+        #[arg(long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Mark as unverified instead of verified
+        #[arg(long)]
+        unverify: bool,
+    },
+
+    /// Publish a skill to a registry (creates PR or outputs instructions)
+    Publish {
+        /// Path to skill directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Target registry name
+        #[arg(long, default_value = "public")]
+        registry: String,
+    },
+}
+
+/// Authentication subcommands
+#[derive(Subcommand)]
+enum AuthCommands {
+    /// Configure GitHub token for private repositories
+    Github {
+        /// Token value (leave empty to use GITHUB_TOKEN env var)
+        #[arg(long)]
+        token: Option<String>,
+
+        /// Remove stored token
+        #[arg(long)]
+        remove: bool,
+    },
+
+    /// Configure API key for a registry
+    ApiKey {
+        /// Registry name
+        name: String,
+
+        /// API key value
+        #[arg(long)]
+        key: Option<String>,
+
+        /// Remove stored key
+        #[arg(long)]
+        remove: bool,
+    },
+
+    /// Show authentication status (without revealing secrets)
+    Status,
 }
 
 #[tokio::main]
@@ -410,45 +564,78 @@ async fn main() -> Result<()> {
             run_doctor(env, fix).await?;
         }
 
-        Commands::Update => {
-            let pm = pkgmgr::PackageManager::new()?;
-            match pm.update().await {
-                Ok(result) => {
-                    if result.success {
-                        println!("Index updated: {} skills available", result.skills_count);
-                    } else {
-                        println!("Using cached index: {} skills available", result.skills_count);
+        Commands::Update { registry } => {
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
+
+            if let Some(reg_name) = registry {
+                // Update specific registry
+                match pm.update_registry(&reg_name).await {
+                    Ok(count) => {
+                        println!("Updated '{}': {} skills", reg_name, count);
+                    }
+                    Err(e) => {
+                        eprintln!("Update failed: {}", e);
+                        std::process::exit(1);
                     }
                 }
-                Err(e) => {
-                    eprintln!("Update failed: {}", e);
-                    std::process::exit(1);
+            } else {
+                // Update all registries
+                match pm.update().await {
+                    Ok(result) => {
+                        if result.success {
+                            println!(
+                                "Index updated: {} skills from {} registries",
+                                result.skills_count, result.registries_updated
+                            );
+                        } else {
+                            println!(
+                                "Partial update: {} skills ({} registries failed)",
+                                result.skills_count,
+                                result.registries_failed.len()
+                            );
+                            for name in &result.registries_failed {
+                                eprintln!("  Failed: {}", name);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Update failed: {}", e);
+                        std::process::exit(1);
+                    }
                 }
             }
         }
 
-        Commands::Search { query } => {
-            let pm = pkgmgr::PackageManager::new()?;
-            let results = pm.search(&query)?;
+        Commands::Search { query, verified, registry } => {
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
+            let results = pm.search_with_options(&query, registry.as_deref(), verified)?;
 
             if results.is_empty() {
                 println!("No skills found matching '{}'", query);
             } else {
-                println!("{:<30} {:<12} {}", "NAME", "VERSION", "DESCRIPTION");
-                println!("{}", "-".repeat(70));
+                println!(
+                    "{:<25} {:<10} {:<8} {:<12} {}",
+                    "NAME", "VERSION", "VERIFIED", "REGISTRY", "DESCRIPTION"
+                );
+                println!("{}", "-".repeat(85));
                 for skill in results {
-                    let desc = if skill.description.len() > 40 {
-                        format!("{}...", &skill.description[..37])
+                    let verified_mark = if skill.verified { "[OK]" } else { "" };
+                    let registry_name = skill.source_registry.as_deref().unwrap_or("-");
+                    let desc = if skill.description.len() > 30 {
+                        format!("{}...", &skill.description[..27])
                     } else {
                         skill.description.clone()
                     };
-                    println!("{:<30} {:<12} {}", skill.name, skill.version, desc);
+                    println!(
+                        "{:<25} {:<10} {:<8} {:<12} {}",
+                        skill.name, skill.version, verified_mark, registry_name, desc
+                    );
                 }
             }
         }
 
-        Commands::Install { skill, no_deps } => {
-            let pm = pkgmgr::PackageManager::new()?;
+        Commands::Install { skill, no_deps, registry: _ } => {
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
 
             // Parse name@version
             let (name, version) = if skill.contains('@') {
@@ -651,8 +838,394 @@ async fn main() -> Result<()> {
         Commands::Repl { skill, skills_dir } => {
             run_repl(&skill, &skills_dir, &config).await?;
         }
+
+        // ========== Registry Management Commands ==========
+        Commands::Registry(cmd) => {
+            handle_registry_command(cmd, &config).await?;
+        }
+
+        Commands::Auth(cmd) => {
+            handle_auth_command(cmd, &config)?;
+        }
     }
 
+    Ok(())
+}
+
+/// Handle registry subcommands
+async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Result<()> {
+    match cmd {
+        RegistryCommands::List => {
+            let pm = pkgmgr::PackageManager::from_config(config)?;
+            let registries = pm.list_registries();
+
+            println!("{:<20} {:<8} {:<10} {}", "NAME", "PRIORITY", "AUTH", "URL");
+            println!("{}", "-".repeat(80));
+
+            for reg in registries {
+                let auth_type = match reg.auth {
+                    config::RegistryAuthType::None => "none",
+                    config::RegistryAuthType::Github => "github",
+                    config::RegistryAuthType::ApiKey => "api-key",
+                };
+                let status = if reg.enabled { "" } else { " (disabled)" };
+                println!(
+                    "{:<20} {:<8} {:<10} {}{}",
+                    reg.name, reg.priority, auth_type, reg.url, status
+                );
+            }
+        }
+
+        RegistryCommands::Status => {
+            let pm = pkgmgr::PackageManager::from_config(config)?;
+            let registries = pm.list_registries();
+
+            println!("Registry Status");
+            println!("{}", "=".repeat(50));
+
+            for reg in registries {
+                println!("\n{}:", reg.name);
+                println!("  URL: {}", reg.url);
+                println!("  Priority: {}", reg.priority);
+                println!("  Enabled: {}", reg.enabled);
+                // TODO: Show last sync time and skill count
+            }
+        }
+
+        RegistryCommands::Add { name, url, priority, auth } => {
+            println!("Adding registry '{}' with URL: {}", name, url);
+            println!("Priority: {}, Auth: {}", priority, auth);
+            println!();
+            println!("To add this registry, add the following to your config file:");
+            println!();
+            println!("[[registry]]");
+            println!("name = \"{}\"", name);
+            println!("url = \"{}\"", url);
+            println!("priority = {}", priority);
+            println!("auth = \"{}\"", auth);
+        }
+
+        RegistryCommands::Remove { name } => {
+            println!("To remove registry '{}', remove its [[registry]] section from your config file.", name);
+        }
+
+        RegistryCommands::BuildIndex { skills_dir, config: reg_config, output } => {
+            println!("Building index.db from skills in: {}", skills_dir.display());
+
+            if let Some(cfg_path) = reg_config {
+                println!("Using registry config: {}", cfg_path.display());
+            }
+
+            // Build the index
+            build_registry_index(&skills_dir, &output).await?;
+            println!("Index written to: {}", output.display());
+        }
+
+        RegistryCommands::Sync { whitelist, skills_dir, source, mark_unverified, force } => {
+            println!("Syncing skills from whitelist: {}", whitelist.display());
+            println!("Output directory: {}", skills_dir.display());
+
+            if let Some(src) = source {
+                println!("Filtering to source: {}", src);
+            }
+            if mark_unverified {
+                println!("Marking all synced skills as unverified");
+            }
+            if force {
+                println!("Force re-sync enabled");
+            }
+
+            // TODO: Implement whitelist sync
+            println!();
+            println!("Note: Whitelist sync is not yet implemented.");
+            println!("This feature will be available in a future release.");
+        }
+
+        RegistryCommands::Verify { skill, skills_dir, unverify } => {
+            let action = if unverify { "unverified" } else { "verified" };
+            println!("Marking skill '{}' as {}", skill, action);
+
+            // Update metadata.json
+            let metadata_path = skills_dir.join(&skill).join("metadata.json");
+
+            if !metadata_path.parent().unwrap().exists() {
+                return Err(Error::SkillNotFound(format!(
+                    "Skill '{}' not found in {}",
+                    skill,
+                    skills_dir.display()
+                )));
+            }
+
+            let metadata = serde_json::json!({
+                "verified": !unverify,
+                "verified_at": chrono::Utc::now().to_rfc3339(),
+                "verified_by": std::env::var("USER").unwrap_or_else(|_| "unknown".to_string()),
+            });
+
+            std::fs::write(&metadata_path, serde_json::to_string_pretty(&metadata)?)?;
+            println!("Updated: {}", metadata_path.display());
+        }
+
+        RegistryCommands::Publish { path, registry } => {
+            println!("Preparing skill for publishing to registry '{}'", registry);
+            println!("Skill path: {}", path.display());
+
+            // Validate the skill first
+            validate_skill(&path).await?;
+
+            println!();
+            println!("To publish this skill:");
+            println!("1. Create a PR to the registry repository");
+            println!("2. Place your skill in the skills/ directory");
+            println!("3. The PR will be validated automatically");
+        }
+    }
+    Ok(())
+}
+
+/// Handle auth subcommands
+fn handle_auth_command(cmd: AuthCommands, config: &Config) -> Result<()> {
+    match cmd {
+        AuthCommands::Github { token, remove } => {
+            if remove {
+                println!("To remove GitHub token, remove 'github_token' from [auth] section in your config.");
+            } else if let Some(t) = token {
+                println!("To set GitHub token, add to your config file:");
+                println!();
+                println!("[auth]");
+                println!("github_token = \"{}\"", t);
+                println!();
+                println!("Or set the GITHUB_TOKEN environment variable.");
+            } else {
+                // Check current status
+                let has_config_token = config
+                    .auth
+                    .github_token
+                    .as_ref()
+                    .map(|t| !t.is_empty())
+                    .unwrap_or(false);
+                let has_env_token = std::env::var("GITHUB_TOKEN").is_ok();
+
+                if has_config_token || has_env_token {
+                    println!("GitHub token: configured");
+                    if has_config_token {
+                        println!("  Source: config file");
+                    }
+                    if has_env_token {
+                        println!("  Source: GITHUB_TOKEN env var");
+                    }
+                } else {
+                    println!("GitHub token: not configured");
+                }
+            }
+        }
+
+        AuthCommands::ApiKey { name, key, remove } => {
+            if remove {
+                println!(
+                    "To remove API key '{}', remove it from [auth.api_keys] section in your config.",
+                    name
+                );
+            } else if let Some(k) = key {
+                println!("To set API key '{}', add to your config file:", name);
+                println!();
+                println!("[auth.api_keys]");
+                println!("{} = \"{}\"", name, k);
+            } else {
+                // Check current status
+                let env_name = format!("OPENSKILLS_AUTH_{}", name.to_uppercase().replace('-', "_"));
+                let has_config_key = config
+                    .auth
+                    .api_keys
+                    .get(&name)
+                    .map(|k| !k.is_empty())
+                    .unwrap_or(false);
+                let has_env_key = std::env::var(&env_name).is_ok();
+
+                if has_config_key || has_env_key {
+                    println!("API key '{}': configured", name);
+                    if has_config_key {
+                        println!("  Source: config file");
+                    }
+                    if has_env_key {
+                        println!("  Source: {} env var", env_name);
+                    }
+                } else {
+                    println!("API key '{}': not configured", name);
+                }
+            }
+        }
+
+        AuthCommands::Status => {
+            println!("Authentication Status");
+            println!("{}", "=".repeat(30));
+
+            // GitHub token
+            let has_config_github = config
+                .auth
+                .github_token
+                .as_ref()
+                .map(|t| !t.is_empty())
+                .unwrap_or(false);
+            let has_env_github = std::env::var("GITHUB_TOKEN").is_ok();
+
+            println!(
+                "GitHub token: {}",
+                if has_config_github || has_env_github {
+                    "configured"
+                } else {
+                    "not set"
+                }
+            );
+
+            // API keys
+            if config.auth.api_keys.is_empty() {
+                println!("API keys: none configured");
+            } else {
+                println!("API keys:");
+                for (name, _) in &config.auth.api_keys {
+                    let env_name = format!("OPENSKILLS_AUTH_{}", name.to_uppercase().replace('-', "_"));
+                    let configured = !config.auth.api_keys.get(name).unwrap().is_empty()
+                        || std::env::var(&env_name).is_ok();
+                    println!(
+                        "  {}: {}",
+                        name,
+                        if configured { "configured" } else { "not set" }
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Build registry index from skills directory
+async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
+    use rusqlite::Connection;
+
+    // Create/open the database
+    let conn = Connection::open(output)
+        .map_err(|e| Error::Internal(format!("Failed to create index: {}", e)))?;
+
+    // Create schema
+    conn.execute_batch(
+        r#"
+        DROP TABLE IF EXISTS skills;
+        DROP TABLE IF EXISTS skills_fts;
+        DROP TABLE IF EXISTS metadata;
+
+        CREATE TABLE skills (
+            name TEXT PRIMARY KEY,
+            version TEXT NOT NULL,
+            description TEXT NOT NULL,
+            author TEXT,
+            license TEXT,
+            checksum TEXT NOT NULL,
+            download_url TEXT NOT NULL,
+            downloads INTEGER DEFAULT 0,
+            published_at TEXT,
+            tags TEXT,
+            dependencies TEXT,
+            verified INTEGER DEFAULT 0,
+            verified_at TEXT,
+            verified_by TEXT,
+            source_repo TEXT
+        );
+
+        CREATE VIRTUAL TABLE skills_fts USING fts5(
+            name, description, tags,
+            content='skills', content_rowid='rowid'
+        );
+
+        CREATE TABLE metadata (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+
+        INSERT INTO metadata (key, value) VALUES ('schema_version', '2');
+        INSERT INTO metadata (key, value) VALUES ('last_rebuild', datetime('now'));
+        "#,
+    )
+    .map_err(|e| Error::Internal(format!("Failed to create schema: {}", e)))?;
+
+    // Scan skills directory
+    let mut count = 0;
+    if skills_dir.exists() {
+        for entry in std::fs::read_dir(skills_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+
+            if path.is_dir() {
+                let skill_md = path.join("SKILL.md");
+                if skill_md.exists() {
+                    // Parse SKILL.md
+                    let skill_content = match std::fs::read_to_string(&skill_md) {
+                        Ok(content) => content,
+                        Err(_) => continue,
+                    };
+                    if let Ok((manifest, _)) = skill::parse_frontmatter(&skill_content) {
+                        // Check for metadata.json
+                        let metadata_path = path.join("metadata.json");
+                        let (verified, verified_at, verified_by) = if metadata_path.exists() {
+                            if let Ok(content) = std::fs::read_to_string(&metadata_path) {
+                                if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&content) {
+                                    (
+                                        meta.get("verified").and_then(|v| v.as_bool()).unwrap_or(false),
+                                        meta.get("verified_at").and_then(|v| v.as_str()).map(String::from),
+                                        meta.get("verified_by").and_then(|v| v.as_str()).map(String::from),
+                                    )
+                                } else {
+                                    (false, None, None)
+                                }
+                            } else {
+                                (false, None, None)
+                            }
+                        } else {
+                            (false, None, None)
+                        };
+
+                        // Calculate checksum
+                        let checksum = if let Ok(wasm_content) = std::fs::read(path.join("skill.wasm")) {
+                            use sha2::{Digest, Sha256};
+                            let mut hasher = Sha256::new();
+                            hasher.update(&wasm_content);
+                            hex::encode(hasher.finalize())
+                        } else {
+                            // Checksum of SKILL.md if no wasm
+                            use sha2::{Digest, Sha256};
+                            let mut hasher = Sha256::new();
+                            hasher.update(std::fs::read(&skill_md)?);
+                            hex::encode(hasher.finalize())
+                        };
+
+                        // Insert into database
+                        conn.execute(
+                            r#"INSERT INTO skills (name, version, description, author, checksum, download_url, published_at, verified, verified_at, verified_by)
+                               VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'), ?7, ?8, ?9)"#,
+                            rusqlite::params![
+                                manifest.name,
+                                "1.0.0", // Default version
+                                manifest.description,
+                                None::<String>, // author
+                                checksum,
+                                format!("skills/{}/", manifest.name), // Relative URL
+                                verified as i32,
+                                verified_at,
+                                verified_by,
+                            ],
+                        )
+                        .map_err(|e| Error::Internal(format!("Failed to insert skill: {}", e)))?;
+
+                        count += 1;
+                        println!("  Added: {} (verified: {})", manifest.name, verified);
+                    }
+                }
+            }
+        }
+    }
+
+    println!();
+    println!("Built index with {} skills", count);
     Ok(())
 }
 

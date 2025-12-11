@@ -1,6 +1,7 @@
 //! Configuration for OpenSkills runtime
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::error::Result;
@@ -12,6 +13,12 @@ pub struct Config {
     pub server: ServerConfig,
     pub runtime: RuntimeConfig,
     pub policy: PolicyConfig,
+    /// Registry configurations (multiple registries supported)
+    #[serde(default)]
+    pub registry: Vec<RegistryConfig>,
+    /// Authentication configuration
+    #[serde(default)]
+    pub auth: AuthConfig,
 }
 
 impl Default for Config {
@@ -20,6 +27,8 @@ impl Default for Config {
             server: ServerConfig::default(),
             runtime: RuntimeConfig::default(),
             policy: PolicyConfig::default(),
+            registry: vec![RegistryConfig::default()],
+            auth: AuthConfig::default(),
         }
     }
 }
@@ -150,4 +159,72 @@ impl ResourceLimits {
             ..Default::default()
         }
     }
+}
+
+/// Registry authentication type
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum RegistryAuthType {
+    /// No authentication required
+    #[default]
+    None,
+    /// GitHub token authentication (uses GITHUB_TOKEN env var or config)
+    Github,
+    /// Custom API key authentication
+    #[serde(rename = "api-key")]
+    ApiKey,
+}
+
+fn default_priority() -> u32 {
+    100
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// Single registry configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegistryConfig {
+    /// Unique registry name
+    pub name: String,
+    /// Base URL for the registry
+    /// For GitHub: https://raw.githubusercontent.com/{owner}/{repo}/{branch}
+    pub url: String,
+    /// Priority (higher = checked first)
+    #[serde(default = "default_priority")]
+    pub priority: u32,
+    /// Authentication type
+    #[serde(default)]
+    pub auth: RegistryAuthType,
+    /// Name of the API key in auth.api_keys (if auth = "api-key")
+    #[serde(default)]
+    pub auth_key_name: Option<String>,
+    /// Whether this registry is enabled
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+impl Default for RegistryConfig {
+    fn default() -> Self {
+        Self {
+            name: "public".to_string(),
+            url: "https://registry.openskills.dev".to_string(),
+            priority: 100,
+            auth: RegistryAuthType::None,
+            auth_key_name: None,
+            enabled: true,
+        }
+    }
+}
+
+/// Authentication configuration
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AuthConfig {
+    /// GitHub token (or use GITHUB_TOKEN env var)
+    #[serde(default)]
+    pub github_token: Option<String>,
+    /// Custom API keys by name
+    #[serde(default)]
+    pub api_keys: HashMap<String, String>,
 }
