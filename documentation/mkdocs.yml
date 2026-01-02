@@ -1,0 +1,89 @@
+site_name: OpenSkills Documentation
+site_description: Build, share, and run Claude-compatible skills across any LLM provider
+site_url: https://openskills.dev
+repo_url: https://github.com/openskills/openskills
+repo_name: openskills/openskills
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+  icon:
+    repo: fontawesome/brands/github
+
+nav:
+  - Home: index.md
+  - Getting Started:
+    - Introduction: getting-started/index.md
+    - Installation: getting-started/installation.md
+    - Quick Start: getting-started/quickstart.md
+    - Your First Skill: getting-started/first-skill.md
+  - Core Concepts:
+    - Overview: concepts/index.md
+    - What are Skills?: concepts/skills.md
+    - Skill Format: concepts/skill-format.md
+    - Execution Modes: concepts/execution-modes.md
+  - Runtime:
+    - Overview: runtime/index.md
+    - Configuration: runtime/configuration.md
+    - Script Execution: runtime/script-execution.md
+    - WASM Execution: runtime/wasm-execution.md
+    - Security: runtime/security.md
+  - Registry:
+    - Overview: registry/index.md
+    - Using the Registry: registry/using-registry.md
+    - Publishing Skills: registry/publishing.md
+    - Private Registries: registry/private-registries.md
+  - Guides:
+    - Skill Authoring: guides/skill-authoring.md
+    - Best Practices: guides/best-practices.md
+    - Claude Code Integration: guides/claude-code.md
+  - Reference:
+    - CLI Commands: reference/cli.md
+    - REST API: reference/api.md
+    - Host Functions: reference/host-functions.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+
+plugins:
+  - search
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/openskills/openskills
