@@ -6,12 +6,18 @@
 //! - Hot reload for local development
 //! - Production-ready with TLS and auth support
 
+use mimalloc::MiMalloc;
+
+#[global_allocator]
+static GLOBAL: MiMalloc = MiMalloc;
+
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use tracing::info;
 
 mod audit;
 mod config;
+mod container;
 mod error;
 mod hostfn;
 mod management;
@@ -22,6 +28,7 @@ mod script;
 mod server;
 mod signature;
 mod skill;
+mod version;
 
 use config::Config;
 use error::{Error, Result};
@@ -331,11 +338,17 @@ enum RegistryCommands {
 
     /// Add a new registry
     Add {
-        /// Registry name (unique identifier)
-        name: String,
+        /// Registry name (unique identifier) - optional for --github
+        #[arg(long)]
+        name: Option<String>,
 
         /// Registry URL (e.g., https://raw.githubusercontent.com/org/repo/main)
-        url: String,
+        #[arg(long)]
+        url: Option<String>,
+
+        /// Add GitHub repo as tap: "owner/repo" or "owner/repo@branch"
+        #[arg(long)]
+        github: Option<String>,
 
         /// Priority (higher = checked first, default: 50)
         #[arg(long, default_value = "50")]
@@ -637,17 +650,26 @@ async fn main() -> Result<()> {
         Commands::Install { skill, no_deps, registry: _ } => {
             let pm = pkgmgr::PackageManager::from_config(&config)?;
 
-            // Parse name@version
-            let (name, version) = if skill.contains('@') {
-                let parts: Vec<&str> = skill.splitn(2, '@').collect();
-                (parts[0], Some(parts[1]))
+            // Parse skill reference: "registry:name@version" or "name@version"
+            let skill_ref = pkgmgr::parse_skill_ref(&skill);
+
+            // Parse version from the name part
+            let (name, version) = if skill_ref.name.contains('@') {
+                let parts: Vec<&str> = skill_ref.name.splitn(2, '@').collect();
+                (parts[0].to_string(), Some(parts[1]))
             } else {
-                (skill.as_str(), None)
+                (skill_ref.name.clone(), None)
+            };
+
+            // Create a skill ref with the parsed name (without version)
+            let skill_ref = pkgmgr::SkillRef {
+                registry: skill_ref.registry,
+                name,
             };
 
             if no_deps {
                 // Install without dependencies
-                match pm.install(name, version).await {
+                match pm.install_ref(&skill_ref, version).await {
                     Ok(result) => {
                         if result.already_installed {
                             println!("{} {} is already installed", result.name, result.version);
@@ -661,15 +683,15 @@ async fn main() -> Result<()> {
                     }
                 }
             } else {
-                // Install with dependencies
-                match pm.install_with_deps(name).await {
+                // Install with dependencies (uses the skill name)
+                match pm.install_with_deps(&skill_ref.name).await {
                     Ok(results) => {
                         let installed: Vec<_> = results.iter()
                             .filter(|r| !r.already_installed)
                             .collect();
 
                         if installed.is_empty() {
-                            println!("{} and all dependencies are already installed", name);
+                            println!("{} and all dependencies are already installed", skill_ref.name);
                         } else {
                             for result in &installed {
                                 println!("Installed {} {}", result.name, result.version);
@@ -892,17 +914,42 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             }
         }
 
-        RegistryCommands::Add { name, url, priority, auth } => {
-            println!("Adding registry '{}' with URL: {}", name, url);
-            println!("Priority: {}, Auth: {}", priority, auth);
-            println!();
-            println!("To add this registry, add the following to your config file:");
-            println!();
-            println!("[[registry]]");
-            println!("name = \"{}\"", name);
-            println!("url = \"{}\"", url);
-            println!("priority = {}", priority);
-            println!("auth = \"{}\"", auth);
+        RegistryCommands::Add { name, url, github, priority, auth } => {
+            if let Some(repo) = github {
+                // Parse GitHub tap
+                let mut tap_config = pkgmgr::parse_github_tap(&repo, name.as_deref())?;
+                tap_config.priority = priority;
+
+                println!("Adding GitHub tap '{}'...", tap_config.name);
+                println!();
+                println!("To add this tap permanently, add to your config file:");
+                println!();
+                println!("[[registry]]");
+                println!("name = \"{}\"", tap_config.name);
+                println!("url = \"{}\"", tap_config.url);
+                println!("registry_type = \"github\"");
+                println!("github_repo = \"{}\"", tap_config.github_repo.as_ref().unwrap_or(&repo));
+                println!("branch = \"{}\"", tap_config.branch);
+                println!("priority = {}", tap_config.priority);
+                println!("auth = \"github\"");
+                println!();
+                println!("After adding to config, run:");
+                println!("  openskills update");
+            } else if let (Some(name), Some(url)) = (name, url) {
+                println!("Adding registry '{}' with URL: {}", name, url);
+                println!("Priority: {}, Auth: {}", priority, auth);
+                println!();
+                println!("To add this registry, add the following to your config file:");
+                println!();
+                println!("[[registry]]");
+                println!("name = \"{}\"", name);
+                println!("url = \"{}\"", url);
+                println!("priority = {}", priority);
+                println!("auth = \"{}\"", auth);
+            } else {
+                eprintln!("Error: Specify --github OR both --name and --url");
+                std::process::exit(1);
+            }
         }
 
         RegistryCommands::Remove { name } => {

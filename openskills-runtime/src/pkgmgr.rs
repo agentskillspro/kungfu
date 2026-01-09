@@ -14,11 +14,112 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig};
+use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig, RegistryType};
 use crate::error::{Error, Result};
 
 /// Default registry URL
 pub const DEFAULT_REGISTRY: &str = "https://registry.openskills.dev";
+
+/// Parsed skill reference with optional registry prefix
+/// Supports formats like "skill-name" or "registry:skill-name"
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillRef {
+    /// Optional registry name/identifier (e.g., "myorg/skills")
+    pub registry: Option<String>,
+    /// Skill name
+    pub name: String,
+}
+
+impl SkillRef {
+    /// Create a new skill reference
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            registry: None,
+            name: name.into(),
+        }
+    }
+
+    /// Create a new skill reference with registry
+    pub fn with_registry(registry: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            registry: Some(registry.into()),
+            name: name.into(),
+        }
+    }
+}
+
+/// Parse a skill reference from a string
+/// Supports: "skill-name" or "registry:skill-name"
+pub fn parse_skill_ref(spec: &str) -> SkillRef {
+    if let Some(pos) = spec.find(':') {
+        SkillRef {
+            registry: Some(spec[..pos].to_string()),
+            name: spec[pos + 1..].to_string(),
+        }
+    } else {
+        SkillRef {
+            registry: None,
+            name: spec.to_string(),
+        }
+    }
+}
+
+/// Parse a GitHub tap specification into a RegistryConfig
+/// Supports formats: "owner/repo" or "owner/repo@branch"
+pub fn parse_github_tap(repo_spec: &str, name: Option<&str>) -> Result<RegistryConfig> {
+    let (repo, branch) = if let Some(at_pos) = repo_spec.find('@') {
+        (&repo_spec[..at_pos], &repo_spec[at_pos + 1..])
+    } else {
+        (repo_spec, "main")
+    };
+
+    // Validate format: "owner/repo"
+    if repo.matches('/').count() != 1 {
+        return Err(Error::Validation(format!(
+            "Invalid GitHub repo format '{}'. Expected 'owner/repo' or 'owner/repo@branch'",
+            repo_spec
+        )));
+    }
+
+    Ok(RegistryConfig {
+        name: name.unwrap_or(repo).to_string(),
+        url: format!("https://github.com/{}", repo),
+        registry_type: RegistryType::Github,
+        github_repo: Some(repo.to_string()),
+        branch: branch.to_string(),
+        priority: 50, // Default priority for taps
+        auth: RegistryAuthType::Github, // Use GITHUB_TOKEN if available
+        enabled: true,
+        auth_key_name: None,
+        last_sync: None,
+    })
+}
+
+/// GitHub API tree response
+#[derive(Debug, Deserialize)]
+struct GitHubTree {
+    tree: Vec<GitHubTreeItem>,
+}
+
+/// Single item in GitHub tree
+#[derive(Debug, Deserialize)]
+struct GitHubTreeItem {
+    path: String,
+    #[serde(rename = "type")]
+    #[allow(dead_code)]
+    item_type: String,
+}
+
+/// Information about a skill discovered in a GitHub repository
+#[derive(Debug, Clone)]
+pub struct GitHubSkillInfo {
+    /// Skill name (directory name)
+    pub name: String,
+    /// Path within the repo
+    pub path: String,
+    /// Raw GitHub URL for downloading files
+    pub raw_base_url: String,
+}
 
 /// Skill index entry
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,8 +415,16 @@ impl PackageManager {
         self.update_single_registry(registry).await
     }
 
-    /// Update a single registry
+    /// Update a single registry (dispatches by registry type)
     async fn update_single_registry(&self, registry: &RegistryState) -> Result<usize> {
+        match registry.config.registry_type {
+            RegistryType::Standard => self.update_standard_registry(registry).await,
+            RegistryType::Github => self.update_github_registry(registry).await,
+        }
+    }
+
+    /// Update a standard registry (downloads pre-built index.db)
+    async fn update_standard_registry(&self, registry: &RegistryState) -> Result<usize> {
         // Build index URL (for GitHub raw: {base_url}/index.db)
         let index_url = format!("{}/index.db", registry.config.url.trim_end_matches('/'));
 
@@ -340,6 +449,216 @@ impl PackageManager {
         fs::rename(&temp_path, &registry.index_path)?;
 
         self.count_skills_in_index(&registry.index_path)
+    }
+
+    /// Update a GitHub tap registry (discovers skills and builds local index)
+    async fn update_github_registry(&self, registry: &RegistryState) -> Result<usize> {
+        // Discover skills from GitHub repo
+        let skills = self.discover_github_skills(registry).await?;
+
+        if skills.is_empty() {
+            println!("  No skills found in repository");
+            return Ok(0);
+        }
+
+        // Generate local index from discovered skills
+        self.generate_github_index(registry, skills).await
+    }
+
+    /// Discover skills in a GitHub repository by finding SKILL.md files
+    async fn discover_github_skills(&self, registry: &RegistryState) -> Result<Vec<GitHubSkillInfo>> {
+        let repo = registry.config.github_repo.as_ref()
+            .ok_or_else(|| Error::Config("Missing github_repo for GitHub registry".into()))?;
+        let branch = &registry.config.branch;
+
+        // Parse owner/repo
+        let (owner, repo_name) = repo.split_once('/')
+            .ok_or_else(|| Error::Validation(format!("Invalid repo format: {}", repo)))?;
+
+        // Use GitHub API to get repository tree
+        let tree_url = format!(
+            "https://api.github.com/repos/{}/{}/git/trees/{}?recursive=1",
+            owner, repo_name, branch
+        );
+
+        let mut request = self.client.get(&tree_url)
+            .header("User-Agent", "openskills-runtime")
+            .header("Accept", "application/vnd.github.v3+json");
+
+        // Add auth header if available
+        if let Some(auth_header) = self.get_auth_header(&registry.config) {
+            request = request.header("Authorization", auth_header);
+        }
+
+        let response = request.send().await
+            .map_err(|e| Error::GitHubApi(format!("Failed to fetch repo tree: {}", e)))?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(Error::GitHubApi(format!(
+                "GitHub API returned {}: {}",
+                status, body
+            )));
+        }
+
+        let tree: GitHubTree = response.json().await
+            .map_err(|e| Error::GitHubApi(format!("Failed to parse tree response: {}", e)))?;
+
+        // Find all SKILL.md files and extract their parent directories
+        let mut skills = Vec::new();
+        for item in tree.tree {
+            if item.path.ends_with("/SKILL.md") || item.path == "SKILL.md" {
+                let skill_dir = if item.path == "SKILL.md" {
+                    String::new()
+                } else {
+                    item.path.trim_end_matches("/SKILL.md").to_string()
+                };
+
+                // Extract skill name from path (last component)
+                let skill_name = if skill_dir.is_empty() {
+                    repo_name.to_string() // Root SKILL.md, use repo name
+                } else {
+                    skill_dir.split('/').last().unwrap_or(&skill_dir).to_string()
+                };
+
+                let raw_base_url = if skill_dir.is_empty() {
+                    format!(
+                        "https://raw.githubusercontent.com/{}/{}/{}",
+                        owner, repo_name, branch
+                    )
+                } else {
+                    format!(
+                        "https://raw.githubusercontent.com/{}/{}/{}/{}",
+                        owner, repo_name, branch, skill_dir
+                    )
+                };
+
+                skills.push(GitHubSkillInfo {
+                    name: skill_name,
+                    path: skill_dir,
+                    raw_base_url,
+                });
+            }
+        }
+
+        Ok(skills)
+    }
+
+    /// Generate local index.db from discovered GitHub skills
+    async fn generate_github_index(
+        &self,
+        registry: &RegistryState,
+        skills: Vec<GitHubSkillInfo>,
+    ) -> Result<usize> {
+        // Open/create the index database
+        let conn = self.open_index_at(&registry.index_path)?;
+
+        // Clear existing entries
+        conn.execute("DELETE FROM skills", [])
+            .map_err(|e| Error::Internal(format!("Failed to clear skills: {}", e)))?;
+
+        let mut count = 0;
+        for skill_info in skills {
+            // Fetch SKILL.md content
+            let skill_md_url = format!("{}/SKILL.md", skill_info.raw_base_url);
+
+            let response = self.authenticated_get(&registry.config, &skill_md_url).await;
+            let response = match response {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("  Warning: Failed to fetch {}: {}", skill_info.name, e);
+                    continue;
+                }
+            };
+
+            if !response.status().is_success() {
+                eprintln!("  Warning: Failed to fetch SKILL.md for {}", skill_info.name);
+                continue;
+            }
+
+            let content = match response.text().await {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("  Warning: Failed to read SKILL.md for {}: {}", skill_info.name, e);
+                    continue;
+                }
+            };
+
+            // Parse the frontmatter to extract skill metadata
+            let (name, version, description) = match self.parse_skill_frontmatter(&content) {
+                Some(meta) => meta,
+                None => {
+                    eprintln!("  Warning: Invalid SKILL.md format for {}", skill_info.name);
+                    continue;
+                }
+            };
+
+            // Calculate checksum of SKILL.md
+            let mut hasher = Sha256::new();
+            hasher.update(content.as_bytes());
+            let checksum = hex::encode(hasher.finalize());
+
+            // Insert into index
+            conn.execute(
+                r#"INSERT OR REPLACE INTO skills
+                   (name, version, description, checksum, download_url, source_repo, published_at)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))"#,
+                params![
+                    name,
+                    version,
+                    description,
+                    checksum,
+                    skill_info.raw_base_url,
+                    registry.config.github_repo,
+                ],
+            ).map_err(|e| Error::Internal(format!("Failed to insert skill: {}", e)))?;
+
+            count += 1;
+        }
+
+        // Update last sync time
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata (key, value) VALUES ('last_sync', datetime('now'))",
+            [],
+        ).ok();
+
+        Ok(count)
+    }
+
+    /// Parse SKILL.md frontmatter to extract name, version, description
+    fn parse_skill_frontmatter(&self, content: &str) -> Option<(String, String, String)> {
+        // Check for YAML frontmatter (starts with ---)
+        if !content.starts_with("---") {
+            return None;
+        }
+
+        // Find the closing ---
+        let rest = &content[3..];
+        let end_idx = rest.find("---")?;
+        let frontmatter = &rest[..end_idx].trim();
+
+        // Simple YAML parsing for name, version, description
+        let mut name = None;
+        let mut version = None;
+        let mut description = None;
+
+        for line in frontmatter.lines() {
+            let line = line.trim();
+            if let Some(value) = line.strip_prefix("name:") {
+                name = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+            } else if let Some(value) = line.strip_prefix("description:") {
+                description = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+            } else if let Some(value) = line.strip_prefix("version:") {
+                version = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+            }
+        }
+
+        let name = name?;
+        let description = description.unwrap_or_else(|| "No description".to_string());
+        let version = version.unwrap_or_else(|| "1.0.0".to_string());
+
+        Some((name, version, description))
     }
 
     /// Count skills in an index database
@@ -568,6 +887,21 @@ impl PackageManager {
             }
         }
 
+        // Check if this is from a GitHub tap registry
+        let is_github_tap = entry.source_registry.as_ref()
+            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
+            .map(|r| r.config.registry_type == RegistryType::Github)
+            .unwrap_or(false);
+
+        if is_github_tap {
+            self.install_from_github(&entry).await
+        } else {
+            self.install_from_standard(&entry).await
+        }
+    }
+
+    /// Install from a standard registry (zip package)
+    async fn install_from_standard(&self, entry: &SkillEntry) -> Result<InstallResult> {
         println!("Downloading {}@{}...", entry.name, entry.version);
 
         // Download the skill package
@@ -633,11 +967,152 @@ impl PackageManager {
         println!("Installed {} version {}", entry.name, entry.version);
 
         Ok(InstallResult {
-            name: entry.name,
-            version: entry.version,
+            name: entry.name.clone(),
+            version: entry.version.clone(),
             already_installed: false,
             upgraded: false,
         })
+    }
+
+    /// Install from a GitHub tap (download individual files)
+    async fn install_from_github(&self, entry: &SkillEntry) -> Result<InstallResult> {
+        println!("Downloading {}@{} from GitHub...", entry.name, entry.version);
+
+        // Create skill directory
+        let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
+        fs::create_dir_all(&skill_dir)?;
+
+        // Get registry config to access auth
+        let registry_config = entry.source_registry.as_ref()
+            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
+            .map(|r| &r.config);
+
+        // Download SKILL.md
+        let skill_md_url = format!("{}/SKILL.md", entry.download_url);
+        let content = self.download_github_file(&skill_md_url, registry_config).await?;
+        fs::write(skill_dir.join("SKILL.md"), &content)?;
+
+        // Parse SKILL.md to find additional files (scripts directory, etc.)
+        // For now, we just install SKILL.md - scripts are typically in subdirectories
+        // which we can enumerate via the GitHub API if needed
+
+        // Try to download common skill files
+        let common_files = ["skill.wasm", "main.py", "main.js", "main.sh"];
+        for filename in common_files {
+            let file_url = format!("{}/{}", entry.download_url, filename);
+            if let Ok(file_content) = self.download_github_file(&file_url, registry_config).await {
+                fs::write(skill_dir.join(filename), &file_content)?;
+            }
+        }
+
+        // Try to download scripts directory contents
+        // This would require using GitHub API to list directory contents
+        // For simplicity, we'll rely on the skill having explicit file references
+
+        // Record installation
+        let conn = self.open_installed_db()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
+            params![entry.name, entry.version, entry.source_registry],
+        ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
+
+        println!("Installed {} version {}", entry.name, entry.version);
+
+        Ok(InstallResult {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            already_installed: false,
+            upgraded: false,
+        })
+    }
+
+    /// Download a file from GitHub with optional authentication
+    async fn download_github_file(&self, url: &str, registry_config: Option<&RegistryConfig>) -> Result<Vec<u8>> {
+        let mut request = self.client.get(url)
+            .header("User-Agent", "openskills-runtime");
+
+        if let Some(config) = registry_config {
+            if let Some(auth_header) = self.get_auth_header(config) {
+                request = request.header("Authorization", auth_header);
+            }
+        }
+
+        let response = request.send().await
+            .map_err(|e| Error::Http(format!("Failed to download {}: {}", url, e)))?;
+
+        if !response.status().is_success() {
+            return Err(Error::Http(format!(
+                "Failed to download {}: {}",
+                url,
+                response.status()
+            )));
+        }
+
+        response.bytes().await
+            .map(|b| b.to_vec())
+            .map_err(|e| Error::Http(format!("Failed to read response: {}", e)))
+    }
+
+    /// Install a skill using a SkillRef (supports registry prefix)
+    pub async fn install_ref(&self, skill_ref: &SkillRef, _version: Option<&str>) -> Result<InstallResult> {
+        // Get skill info with optional registry filter
+        let entry = self.info_ref(skill_ref)?
+            .ok_or_else(|| Error::SkillNotFound(skill_ref.name.clone()))?;
+
+        // Check if already installed
+        if let Some(installed) = self.get_installed(&entry.name)? {
+            if installed.version == entry.version {
+                return Ok(InstallResult {
+                    name: entry.name.clone(),
+                    version: entry.version,
+                    already_installed: true,
+                    upgraded: false,
+                });
+            }
+        }
+
+        // Check if this is from a GitHub tap registry
+        let is_github_tap = entry.source_registry.as_ref()
+            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
+            .map(|r| r.config.registry_type == RegistryType::Github)
+            .unwrap_or(false);
+
+        if is_github_tap {
+            self.install_from_github(&entry).await
+        } else {
+            self.install_from_standard(&entry).await
+        }
+    }
+
+    /// Get info about a specific skill using SkillRef (with optional registry filter)
+    pub fn info_ref(&self, skill_ref: &SkillRef) -> Result<Option<SkillEntry>> {
+        // If registry is specified, search only that registry
+        if let Some(ref registry_filter) = skill_ref.registry {
+            for registry in &self.registries {
+                // Match by registry name or github_repo
+                let matches = registry.config.name == *registry_filter
+                    || registry.config.github_repo.as_ref().map(|r| r == registry_filter).unwrap_or(false);
+
+                if matches {
+                    if !registry.index_path.exists() {
+                        return Err(Error::RegistryNotFound(format!(
+                            "Registry '{}' has no index. Run 'openskills update' first.",
+                            registry_filter
+                        )));
+                    }
+
+                    if let Some(mut entry) = self.info_from_registry(&skill_ref.name, registry)? {
+                        entry.source_registry = Some(registry.config.name.clone());
+                        return Ok(Some(entry));
+                    }
+                    return Ok(None);
+                }
+            }
+            return Err(Error::RegistryNotFound(registry_filter.clone()));
+        }
+
+        // No registry specified, search all in priority order
+        self.info(&skill_ref.name)
     }
 
     /// Get installed skill info

@@ -69,6 +69,35 @@ jobs:
       - name: Run tests
         run: cargo test --all-features
 
+  validate-skills:
+    name: Validate Skills
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: openskills-runtime
+      - name: Build runtime
+        run: cargo build --release
+      - name: Validate example skills
+        run: |
+          echo "Validating skills in ../skills directory..."
+          for skill_dir in ../skills/*/; do
+            skill_name=$(basename "$skill_dir")
+            echo "Validating skill: $skill_name"
+
+            # Check SKILL.md exists
+            if [ ! -f "$skill_dir/SKILL.md" ]; then
+              echo "ERROR: $skill_dir/SKILL.md not found"
+              exit 1
+            fi
+
+            # Validate using the runtime
+            ./target/release/openskills validate "$skill_dir"
+          done
+          echo "All skills validated successfully!"
+
   build:
     name: Build
     runs-on: ${{ matrix.os }}
@@ -127,7 +156,7 @@ jobs:
 
   release:
     name: Release
-    needs: [check, fmt, clippy, test, build]
+    needs: [check, fmt, clippy, test, validate-skills, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

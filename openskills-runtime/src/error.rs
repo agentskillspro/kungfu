@@ -70,6 +70,19 @@ pub enum Error {
 
     #[error("Upload error: {0}")]
     Upload(String),
+
+    // Registry/tap errors
+    #[error("GitHub API error: {0}")]
+    GitHubApi(String),
+
+    #[error("Registry not found: {0}")]
+    RegistryNotFound(String),
+
+    #[error("Registry already exists: {0}")]
+    RegistryExists(String),
+
+    #[error("HTTP request error: {0}")]
+    Http(String),
 }
 
 /// API error response format
@@ -112,6 +125,17 @@ impl IntoResponse for Error {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "INVALID_FILE_TYPE", self.to_string())
             }
             Error::Upload(_) => (StatusCode::BAD_REQUEST, "UPLOAD_ERROR", self.to_string()),
+            // Registry/tap errors
+            Error::GitHubApi(_) => {
+                (StatusCode::BAD_GATEWAY, "GITHUB_API_ERROR", self.to_string())
+            }
+            Error::RegistryNotFound(_) => {
+                (StatusCode::NOT_FOUND, "REGISTRY_NOT_FOUND", self.to_string())
+            }
+            Error::RegistryExists(_) => {
+                (StatusCode::CONFLICT, "REGISTRY_EXISTS", self.to_string())
+            }
+            Error::Http(_) => (StatusCode::BAD_GATEWAY, "HTTP_ERROR", self.to_string()),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", self.to_string()),
         };
 

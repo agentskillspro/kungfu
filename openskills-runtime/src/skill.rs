@@ -18,7 +18,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::{Error, Result};
@@ -90,17 +90,41 @@ pub fn parse_frontmatter(content: &str) -> Result<(SkillManifest, String)> {
 
 /// Skill manifest parsed from SKILL.md YAML frontmatter
 ///
-/// Compatible with Claude Skills format with OpenSkills runtime extensions.
-/// See: https://docs.anthropic.com/en/docs/agents-and-tools/claude-code/skills
+/// Compatible with Agent Skills open standard (agentskills.io) and Claude Skills format.
+/// See: https://agentskills.io/specification
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillManifest {
-    // === Claude Skills Standard Fields ===
+    // === Agent Skills Standard Fields (Required) ===
 
-    /// Skill name: lowercase, hyphens, max 64 chars
+    /// Skill name: lowercase letters, numbers, hyphens only, max 64 chars
+    /// Cannot start/end with hyphen or contain consecutive hyphens (--)
     pub name: String,
 
     /// Description: max 1024 chars, should include trigger terms for discovery
+    /// Cannot contain XML tags
     pub description: String,
+
+    // === Agent Skills Standard Fields (Optional) ===
+
+    /// License name or reference to bundled license file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+
+    /// Environment requirements/compatibility notes (max 500 chars)
+    /// e.g., "Designed for Claude Code" or "Requires network access"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<String>,
+
+    /// Arbitrary metadata key-value pairs for additional properties
+    /// Recommended to use unique key names to avoid conflicts
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<HashMap<String, String>>,
+
+    /// Pre-approved tools list (space-delimited in YAML, parsed to Vec)
+    /// e.g., "Bash(git:*) Bash(jq:*) Read"
+    /// EXPERIMENTAL: Support varies by agent implementation
+    #[serde(default, rename = "allowed-tools", skip_serializing_if = "Option::is_none")]
+    pub allowed_tools: Option<String>,
 
     // === OpenSkills Runtime Extensions ===
 
@@ -228,9 +252,13 @@ impl SkillManifest {
         &self.capabilities.env_vars
     }
 
-    /// Validate the manifest (Claude Skills format rules)
+    /// Validate the manifest (Agent Skills specification rules)
+    /// See: https://agentskills.io/specification
     pub fn validate(&self) -> Result<()> {
-        // Validate name format (Claude Skills: lowercase, hyphens, max 64 chars)
+        // === Name validation ===
+        // Max 64 characters, lowercase letters/numbers/hyphens only
+        // Cannot start/end with hyphen, no consecutive hyphens, no XML tags
+
         if self.name.is_empty() {
             return Err(Error::InvalidManifest("name cannot be empty".to_string()));
         }
@@ -247,7 +275,35 @@ impl SkillManifest {
             ));
         }
 
-        // Validate description (Claude Skills: max 1024 chars, non-empty)
+        if self.name.starts_with('-') || self.name.ends_with('-') {
+            return Err(Error::InvalidManifest(
+                "name cannot start or end with a hyphen".to_string(),
+            ));
+        }
+
+        if self.name.contains("--") {
+            return Err(Error::InvalidManifest(
+                "name cannot contain consecutive hyphens (--)".to_string(),
+            ));
+        }
+
+        if contains_xml_tags(&self.name) {
+            return Err(Error::InvalidManifest(
+                "name cannot contain XML tags".to_string(),
+            ));
+        }
+
+        // Reserved words check (cannot contain "anthropic" or "claude")
+        let name_lower = self.name.to_lowercase();
+        if name_lower.contains("anthropic") || name_lower.contains("claude") {
+            return Err(Error::InvalidManifest(
+                "name cannot contain reserved words: 'anthropic', 'claude'".to_string(),
+            ));
+        }
+
+        // === Description validation ===
+        // Max 1024 chars, non-empty, no XML tags
+
         if self.description.is_empty() {
             return Err(Error::InvalidManifest("description cannot be empty".to_string()));
         }
@@ -258,15 +314,43 @@ impl SkillManifest {
             ));
         }
 
+        if contains_xml_tags(&self.description) {
+            return Err(Error::InvalidManifest(
+                "description cannot contain XML tags".to_string(),
+            ));
+        }
+
+        // === Compatibility validation ===
+        // Max 500 characters if present
+
+        if let Some(ref compat) = self.compatibility {
+            if compat.len() > 500 {
+                return Err(Error::InvalidManifest(
+                    "compatibility must be at most 500 characters".to_string(),
+                ));
+            }
+        }
+
         Ok(())
     }
 
     /// Convert to API metadata format
     pub fn to_metadata(&self) -> SkillMetadata {
+        // Extract version from metadata if present
+        let version = self.metadata
+            .as_ref()
+            .and_then(|m| m.get("version"))
+            .cloned()
+            .unwrap_or_else(|| "1.0.0".to_string());
+
         SkillMetadata {
             name: self.name.clone(),
             description: self.description.clone(),
-            version: "1.0.0".to_string(),
+            version,
+            license: self.license.clone(),
+            compatibility: self.compatibility.clone(),
+            metadata: self.metadata.clone(),
+            allowed_tools: self.allowed_tools.clone(),
             input_schema: self.input_schema.clone(),
             output_schema: self.output_schema.clone(),
         }
@@ -280,6 +364,14 @@ pub struct SkillMetadata {
     pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<HashMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "allowed-tools")]
+    pub allowed_tools: Option<String>,
     pub input_schema: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_schema: Option<serde_json::Value>,
@@ -414,6 +506,17 @@ impl LoadedSkill {
     }
 }
 
+/// Container request parameters
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ContainerParams {
+    /// Existing container ID (to reuse)
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Skills to activate in a new container
+    #[serde(default)]
+    pub skills: Vec<String>,
+}
+
 /// Skill execution request
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecuteRequest {
@@ -425,6 +528,9 @@ pub struct ExecuteRequest {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub resource_limits: Option<RequestResourceLimits>,
+    /// Container for stateful execution (optional)
+    #[serde(default)]
+    pub container: Option<ContainerParams>,
 }
 
 /// Session context for tracing
@@ -442,6 +548,15 @@ pub struct RequestResourceLimits {
     pub max_fuel: Option<u64>,
 }
 
+/// Container info in execution response
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerInfo {
+    /// Container ID
+    pub id: String,
+    /// When the container expires
+    pub expires_at: String,
+}
+
 /// Skill execution result
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecuteResult {
@@ -452,6 +567,9 @@ pub struct ExecuteResult {
     pub error: Option<String>,
     #[serde(default)]
     pub metadata: ExecutionMetadata,
+    /// Container info (if container was used)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerInfo>,
 }
 
 /// Execution metadata
@@ -474,6 +592,7 @@ impl ExecuteResult {
             output: Some(output),
             error: None,
             metadata: ExecutionMetadata::default(),
+            container: None,
         }
     }
 
@@ -483,6 +602,7 @@ impl ExecuteResult {
             output: None,
             error: Some(message.into()),
             metadata: ExecutionMetadata::default(),
+            container: None,
         }
     }
 
@@ -490,6 +610,38 @@ impl ExecuteResult {
         self.metadata = metadata;
         self
     }
+
+    pub fn with_container(mut self, container: ContainerInfo) -> Self {
+        self.container = Some(container);
+        self
+    }
+}
+
+/// Check if a string contains XML-like tags (e.g., <tag> or </tag>)
+fn contains_xml_tags(s: &str) -> bool {
+    // Simple heuristic: check for < followed by alphanumeric or / and ending with >
+    let mut in_tag = false;
+    let mut tag_start = 0;
+
+    for (i, c) in s.char_indices() {
+        if c == '<' {
+            in_tag = true;
+            tag_start = i;
+        } else if c == '>' && in_tag {
+            // Check if this looks like a tag (has content between < and >)
+            let potential_tag = &s[tag_start + 1..i];
+            if !potential_tag.is_empty() {
+                // Check if it starts with alphanumeric or /
+                let first_char = potential_tag.chars().next().unwrap();
+                if first_char.is_ascii_alphabetic() || first_char == '/' {
+                    return true;
+                }
+            }
+            in_tag = false;
+        }
+    }
+
+    false
 }
 
 // Python standard library modules (not external dependencies)

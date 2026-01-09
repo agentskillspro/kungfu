@@ -188,6 +188,11 @@ impl SkillRegistry {
             .collect()
     }
 
+    /// List all loaded skills (includes paths and full skill data)
+    pub fn list_loaded(&self) -> Vec<Arc<LoadedSkill>> {
+        self.skills.read().values().cloned().collect()
+    }
+
     /// Get skill count
     #[allow(dead_code)]
     pub fn len(&self) -> usize {

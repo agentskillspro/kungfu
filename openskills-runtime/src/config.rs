@@ -175,12 +175,27 @@ pub enum RegistryAuthType {
     ApiKey,
 }
 
+/// Registry type for tap system
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum RegistryType {
+    /// Standard registry with pre-built index.db
+    #[default]
+    Standard,
+    /// GitHub-based tap (auto-discovers skills from repo)
+    Github,
+}
+
 fn default_priority() -> u32 {
     100
 }
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_branch() -> String {
+    "main".to_string()
 }
 
 /// Single registry configuration
@@ -203,17 +218,34 @@ pub struct RegistryConfig {
     /// Whether this registry is enabled
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Registry type: standard (pre-built index) or github (tap)
+    #[serde(default)]
+    pub registry_type: RegistryType,
+    /// GitHub owner/repo (e.g., "myorg/skills") - only for github type
+    #[serde(default)]
+    pub github_repo: Option<String>,
+    /// Git branch to use (default: "main")
+    #[serde(default = "default_branch")]
+    pub branch: String,
+    /// Last sync timestamp (ISO 8601)
+    #[serde(default)]
+    pub last_sync: Option<String>,
 }
 
 impl Default for RegistryConfig {
     fn default() -> Self {
         Self {
-            name: "public".to_string(),
-            url: "https://registry.openskills.dev".to_string(),
+            name: "openskills-public".to_string(),
+            url: "https://raw.githubusercontent.com/openskills/openskills-registry/main"
+                .to_string(),
             priority: 100,
             auth: RegistryAuthType::None,
             auth_key_name: None,
             enabled: true,
+            registry_type: RegistryType::Standard,
+            github_repo: None,
+            branch: "main".to_string(),
+            last_sync: None,
         }
     }
 }

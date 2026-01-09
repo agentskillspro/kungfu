@@ -1,6 +1,8 @@
 # OpenSkills Runtime
 
-A runtime for executing [Claude Skills](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview) with full compatibility. Supports both native script execution (Python/Bash) and secure WASM sandboxing.
+**100% Agent Skills Spec Compatible** | [Spec Documentation](docs/agent-skills-spec/README.md)
+
+A runtime for executing [Agent Skills](https://agentskills.io) (Claude Skills) with any LLM. Supports both native script execution (Python/Bash) and secure WASM sandboxing.
 
 ## Claude Skills Compatibility
 
@@ -304,9 +306,69 @@ openskills doctor                    # Check system health
 openskills info <skill>              # Show skill details
 ```
 
+## Package Manager & Registries
+
+OpenSkills includes a built-in package manager for discovering, installing, and managing skills from registries.
+
+### Quick Start
+
+```bash
+# Update skill index from all registries
+openskills update
+
+# Search for skills
+openskills search calculator
+
+# Install a skill
+openskills install calculator
+
+# List installed skills
+openskills list
+```
+
+### GitHub Tap (Homebrew-style)
+
+Add any GitHub repository as a skill registry:
+
+```bash
+# Add a GitHub repo as a tap
+openskills registry add --github myorg/skills
+
+# Add with custom branch
+openskills registry add --github myorg/skills@develop
+
+# Install from specific registry
+openskills install myorg/skills:my-skill
+```
+
+### Registry Commands
+
+```bash
+openskills registry list             # List configured registries
+openskills registry status           # Show registry status
+openskills registry add --github ... # Add GitHub tap
+openskills update                    # Sync all registries
+openskills search <query>            # Search for skills
+openskills install <skill>           # Install a skill
+```
+
+See [Registry Documentation](docs/registry.md) for details on creating and hosting your own registry.
+
 ## Documentation
 
 Comprehensive documentation is available in the `docs/` directory:
+
+### Agent Skills Spec Compliance
+
+- [Spec Compliance Overview](docs/agent-skills-spec/README.md) - 100% compatibility status
+- [Skill Format Reference](docs/agent-skills-spec/skill-format.md) - SKILL.md with spec annotations
+- [Directory Structure](docs/agent-skills-spec/directory-structure.md) - File layout
+- [Script Execution](docs/agent-skills-spec/script-execution.md) - SKILL_INPUT and runtime
+- [Validation Rules](docs/agent-skills-spec/validation-rules.md) - Field constraints
+- [OpenSkills Extensions](docs/agent-skills-spec/openskills-extensions.md) - Features beyond spec
+- [API Comparison](docs/agent-skills-spec/api-comparison.md) - Claude API vs OpenSkills
+
+### General Documentation
 
 - [Overview](docs/overview.md) - Architecture and concepts
 - [Skill Format](docs/skill-format.md) - SKILL.md structure and fields
@@ -314,13 +376,18 @@ Comprehensive documentation is available in the `docs/` directory:
 - [WASM Execution](docs/wasm-execution.md) - Sandboxed WebAssembly skills
 - [API Reference](docs/api-reference.md) - REST API endpoints
 - [Security](docs/security.md) - Security model and best practices
+- [Registry Specification](docs/registry.md) - Creating and hosting skill registries
 
 ## Roadmap
 
+- **Completed**: 100% Agent Skills spec compatibility
 - **Completed**: Full Claude Skills compatibility (Python/Bash script execution)
 - **Completed**: WASM-based sandboxed skill execution
 - **Completed**: Automatic dependency detection
-- **Future**: Skill marketplace and discovery
+- **Completed**: Version management with epoch timestamps
+- **Completed**: Container persistence for stateful workflows
+- **Completed**: GitHub tap system (Homebrew-style registry support)
+- **Future**: Skill marketplace UI
 - **Future**: Remote skill execution (distributed runtime)
 
 ## License

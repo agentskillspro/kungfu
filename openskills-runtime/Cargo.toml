@@ -14,6 +14,9 @@ default = []
 test-utils = []
 
 [dependencies]
+# Memory Allocator
+mimalloc = { version = "0.1", default-features = false }
+
 # WASM Runtime
 wasmtime = "27"
 wasmtime-wasi = "27"

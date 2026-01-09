@@ -27,10 +27,12 @@ static METRICS_HANDLE: std::sync::OnceLock<metrics_exporter_prometheus::Promethe
 
 use crate::audit::AuditLogger;
 use crate::config::{Config, ResourceLimits};
+use crate::container::ContainerManager;
 use crate::error::{Error, Result};
 use crate::registry::SkillRegistry;
 use crate::runtime::WasmRuntime;
-use crate::skill::{ExecuteRequest, ExecuteResult, SkillMetadata};
+use crate::skill::{ContainerInfo, ExecuteRequest, ExecuteResult, SkillMetadata};
+use crate::version::{SkillVersion, VersionManager};
 
 /// TLS configuration for HTTPS
 #[derive(Clone)]
@@ -89,6 +91,10 @@ struct AppState {
     api_key: Option<String>,
     /// Audit logger
     audit: Option<Arc<AuditLogger>>,
+    /// Version manager for skill versioning
+    versions: Option<VersionManager>,
+    /// Container manager for stateful execution
+    containers: Option<ContainerManager>,
 }
 
 /// API key authentication middleware
@@ -153,8 +159,10 @@ pub fn create_test_router(
         registry,
         runtime,
         config,
-        api_key: None, // No auth in tests
-        audit: None,   // No audit in tests
+        api_key: None,     // No auth in tests
+        audit: None,       // No audit in tests
+        versions: None,    // No versioning in tests
+        containers: None,  // No containers in tests
     });
 
     let app = Router::new()
@@ -221,6 +229,54 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         None
     };
 
+    // Initialize version manager
+    let versions = {
+        let home = dirs::home_dir();
+        match home {
+            Some(home) => {
+                let config_dir = home.join(".openskills");
+                match VersionManager::new(&config_dir) {
+                    Ok(vm) => {
+                        info!("Version management enabled");
+                        Some(vm)
+                    }
+                    Err(e) => {
+                        warn!("Failed to initialize version manager: {}", e);
+                        None
+                    }
+                }
+            }
+            None => {
+                warn!("Could not determine home directory for version management");
+                None
+            }
+        }
+    };
+
+    // Initialize container manager
+    let containers = {
+        let home = dirs::home_dir();
+        match home {
+            Some(home) => {
+                let config_dir = home.join(".openskills");
+                match ContainerManager::new(&config_dir) {
+                    Ok(cm) => {
+                        info!("Container management enabled");
+                        Some(cm)
+                    }
+                    Err(e) => {
+                        warn!("Failed to initialize container manager: {}", e);
+                        None
+                    }
+                }
+            }
+            None => {
+                warn!("Could not determine home directory for container management");
+                None
+            }
+        }
+    };
+
     // Create shared state
     let state = Arc::new(AppState {
         registry,
@@ -228,12 +284,15 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         config: server_config.config,
         api_key: server_config.api_key,
         audit,
+        versions,
+        containers,
     });
 
     // Build protected API routes (require auth if API key is set)
     let mut api_routes = Router::new()
         // Existing routes
         .route("/skills", get(list_skills))
+        .route("/skills/prompt-xml", get(skills_prompt_xml))
         .route("/skills/execute", post(execute_skill))
         .route("/skills/execute-script", post(execute_script))
         .route("/skills/content", get(get_content))
@@ -244,6 +303,16 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/skills/:name", delete(delete_skill))
         .route("/skills/:name/content", put(update_skill_content))
         .route("/skills/:name/files", get(list_skill_files))
+        // Version management routes
+        .route("/skills/:name/versions", get(list_skill_versions))
+        .route("/skills/:name/versions", post(create_skill_version))
+        .route("/skills/:name/versions/:version", get(get_skill_version))
+        .route("/skills/:name/versions/:version", delete(delete_skill_version))
+        // Container management routes
+        .route("/containers/:id", get(get_container))
+        .route("/containers/:id", delete(delete_container))
+        .route("/containers/:id/files", get(list_container_files))
+        .route("/containers/:id/files/*path", get(get_container_file))
         .route_layer(middleware::from_fn_with_state(state.clone(), api_key_auth));
 
     // Apply rate limiting if configured
@@ -421,10 +490,77 @@ async fn metrics_handler() -> String {
     }
 }
 
-/// GET /v1/skills - List available skills
+/// GET /v1/skills - List available skills (JSON format)
 async fn list_skills(State(state): State<Arc<AppState>>) -> Json<Vec<SkillMetadata>> {
     let skills = state.registry.list();
     Json(skills)
+}
+
+/// Query parameters for XML prompt endpoint
+#[derive(Debug, Deserialize)]
+struct PromptXmlQuery {
+    /// Include location paths in the output
+    #[serde(default)]
+    include_location: bool,
+}
+
+/// GET /v1/skills/prompt-xml - List skills in XML format for agent prompt injection
+///
+/// Returns skills in the Agent Skills standard XML format:
+/// ```xml
+/// <available_skills>
+///   <skill>
+///     <name>my-skill</name>
+///     <description>What it does</description>
+///     <location>/path/to/skill/SKILL.md</location>
+///   </skill>
+/// </available_skills>
+/// ```
+///
+/// This format is recommended by agentskills.io for injecting into system prompts.
+async fn skills_prompt_xml(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<PromptXmlQuery>,
+) -> Response {
+    use axum::response::IntoResponse;
+
+    let skills = state.registry.list();
+    let loaded_skills = state.registry.list_loaded();
+
+    let mut xml = String::from("<available_skills>\n");
+
+    for metadata in &skills {
+        xml.push_str("  <skill>\n");
+        xml.push_str(&format!("    <name>{}</name>\n", escape_xml(&metadata.name)));
+        xml.push_str(&format!("    <description>{}</description>\n", escape_xml(&metadata.description)));
+
+        // Include location if requested and skill is loaded
+        if params.include_location {
+            if let Some(loaded) = loaded_skills.iter().find(|s| s.manifest.name == metadata.name) {
+                let location = loaded.path.join("SKILL.md");
+                xml.push_str(&format!("    <location>{}</location>\n", escape_xml(&location.display().to_string())));
+            }
+        }
+
+        xml.push_str("  </skill>\n");
+    }
+
+    xml.push_str("</available_skills>");
+
+    (
+        StatusCode::OK,
+        [("Content-Type", "application/xml; charset=utf-8")],
+        xml,
+    ).into_response()
+}
+
+/// Escape special XML characters
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 /// POST /v1/skills/execute - Execute a skill
@@ -1288,6 +1424,297 @@ async fn list_skill_files(
     let files = list_files(&skill.path)?;
 
     Ok(Json(files))
+}
+
+// ============================================================================
+// Version Management Handlers
+// ============================================================================
+
+/// Request body for creating a version
+#[derive(Debug, Deserialize)]
+struct CreateVersionRequest {
+    /// Optional changelog/description for this version
+    changelog: Option<String>,
+}
+
+/// Response for version operations
+#[derive(Debug, Serialize)]
+struct VersionResponse {
+    skill_name: String,
+    version: String,
+    content_hash: String,
+    created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changelog: Option<String>,
+}
+
+impl From<SkillVersion> for VersionResponse {
+    fn from(v: SkillVersion) -> Self {
+        Self {
+            skill_name: v.skill_name,
+            version: v.version,
+            content_hash: v.content_hash,
+            created_at: v.created_at,
+            changelog: v.changelog,
+        }
+    }
+}
+
+/// GET /v1/skills/{name}/versions - List all versions for a skill
+async fn list_skill_versions(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> std::result::Result<Json<Vec<VersionResponse>>, Error> {
+    // Check skill exists
+    if !state.registry.exists(&name) {
+        return Err(Error::SkillNotFound(name));
+    }
+
+    let versions = match &state.versions {
+        Some(vm) => vm
+            .list_versions(&name)?
+            .into_iter()
+            .map(VersionResponse::from)
+            .collect(),
+        None => vec![],
+    };
+
+    Ok(Json(versions))
+}
+
+/// POST /v1/skills/{name}/versions - Create a new version for a skill
+async fn create_skill_version(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Json(request): Json<CreateVersionRequest>,
+) -> std::result::Result<Json<VersionResponse>, Error> {
+    // Get skill and its content
+    let skill = state
+        .registry
+        .get(&name)
+        .ok_or_else(|| Error::SkillNotFound(name.clone()))?;
+
+    // Read SKILL.md content
+    let skill_md_path = skill.path.join("SKILL.md");
+    let content = std::fs::read_to_string(&skill_md_path)?;
+
+    let vm = state
+        .versions
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Version management not available".to_string()))?;
+
+    let version = vm.create_version(&name, &content, request.changelog.as_deref())?;
+
+    info!(skill = %name, version = %version.version, "Created skill version");
+
+    Ok(Json(VersionResponse::from(version)))
+}
+
+/// Path parameters for version-specific routes
+#[derive(Debug, Deserialize)]
+struct VersionPath {
+    name: String,
+    version: String,
+}
+
+/// GET /v1/skills/{name}/versions/{version} - Get a specific version
+async fn get_skill_version(
+    State(state): State<Arc<AppState>>,
+    Path(params): Path<VersionPath>,
+) -> std::result::Result<Json<VersionResponse>, Error> {
+    // Check skill exists
+    if !state.registry.exists(&params.name) {
+        return Err(Error::SkillNotFound(params.name.clone()));
+    }
+
+    let vm = state
+        .versions
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Version management not available".to_string()))?;
+
+    let version = vm
+        .get_version(&params.name, &params.version)?
+        .ok_or_else(|| {
+            Error::Validation(format!(
+                "Version '{}' not found for skill '{}'",
+                params.version, params.name
+            ))
+        })?;
+
+    Ok(Json(VersionResponse::from(version)))
+}
+
+/// DELETE /v1/skills/{name}/versions/{version} - Delete a specific version
+async fn delete_skill_version(
+    State(state): State<Arc<AppState>>,
+    Path(params): Path<VersionPath>,
+) -> std::result::Result<Json<serde_json::Value>, Error> {
+    // Check skill exists
+    if !state.registry.exists(&params.name) {
+        return Err(Error::SkillNotFound(params.name.clone()));
+    }
+
+    let vm = state
+        .versions
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Version management not available".to_string()))?;
+
+    let deleted = vm.delete_version(&params.name, &params.version)?;
+
+    if deleted {
+        info!(skill = %params.name, version = %params.version, "Deleted skill version");
+        Ok(Json(serde_json::json!({
+            "deleted": true,
+            "skill_name": params.name,
+            "version": params.version
+        })))
+    } else {
+        Err(Error::Validation(format!(
+            "Version '{}' not found for skill '{}'",
+            params.version, params.name
+        )))
+    }
+}
+
+// ============================================================================
+// Container Management Handlers
+// ============================================================================
+
+/// Container info response
+#[derive(Debug, Serialize)]
+struct ContainerInfoResponse {
+    id: String,
+    created_at: String,
+    expires_at: String,
+    skills: Vec<String>,
+}
+
+/// GET /v1/containers/{id} - Get container info
+async fn get_container(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<ContainerInfoResponse>, Error> {
+    let cm = state
+        .containers
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
+
+    let container = cm.get(&id)?.ok_or_else(|| {
+        Error::Validation(format!("Container '{}' not found or expired", id))
+    })?;
+
+    Ok(Json(ContainerInfoResponse {
+        id: container.id,
+        created_at: container.created_at,
+        expires_at: container.expires_at,
+        skills: container.skills,
+    }))
+}
+
+/// DELETE /v1/containers/{id} - Delete a container
+async fn delete_container(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<serde_json::Value>, Error> {
+    let cm = state
+        .containers
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
+
+    let deleted = cm.delete(&id)?;
+
+    if deleted {
+        info!(container = %id, "Deleted container");
+        Ok(Json(serde_json::json!({
+            "deleted": true,
+            "container_id": id
+        })))
+    } else {
+        Err(Error::Validation(format!(
+            "Container '{}' not found or already expired",
+            id
+        )))
+    }
+}
+
+/// Container file info response
+#[derive(Debug, Serialize)]
+struct ContainerFileInfo {
+    file_path: String,
+    content_type: Option<String>,
+    created_at: String,
+}
+
+/// GET /v1/containers/{id}/files - List files in a container
+async fn list_container_files(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> std::result::Result<Json<Vec<ContainerFileInfo>>, Error> {
+    let cm = state
+        .containers
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
+
+    // Verify container exists
+    cm.get(&id)?.ok_or_else(|| {
+        Error::Validation(format!("Container '{}' not found or expired", id))
+    })?;
+
+    let files = cm.list_files(&id)?;
+
+    Ok(Json(
+        files
+            .into_iter()
+            .map(|f| ContainerFileInfo {
+                file_path: f.file_path,
+                content_type: f.content_type,
+                created_at: f.created_at,
+            })
+            .collect(),
+    ))
+}
+
+/// GET /v1/containers/{id}/files/{path} - Get a file from a container
+async fn get_container_file(
+    State(state): State<Arc<AppState>>,
+    Path((id, path)): Path<(String, String)>,
+) -> std::result::Result<Response, Error> {
+    use axum::body::Body;
+    use axum::response::IntoResponse;
+
+    let cm = state
+        .containers
+        .as_ref()
+        .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
+
+    // Verify container exists
+    cm.get(&id)?.ok_or_else(|| {
+        Error::Validation(format!("Container '{}' not found or expired", id))
+    })?;
+
+    let content = cm.read_file(&id, &path)?.ok_or_else(|| {
+        Error::Validation(format!("File '{}' not found in container '{}'", path, id))
+    })?;
+
+    // Guess content type from extension
+    let content_type = match path.rsplit('.').next() {
+        Some("json") => "application/json",
+        Some("txt") => "text/plain",
+        Some("html") => "text/html",
+        Some("csv") => "text/csv",
+        Some("xml") => "application/xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    };
+
+    Ok((
+        StatusCode::OK,
+        [("Content-Type", content_type)],
+        Body::from(content),
+    )
+        .into_response())
 }
 
 // ============================================================================
