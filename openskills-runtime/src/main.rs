@@ -28,6 +28,7 @@ mod script;
 mod server;
 mod signature;
 mod skill;
+mod tui;
 mod version;
 
 use config::Config;
@@ -314,6 +315,25 @@ enum Commands {
         /// Directory containing skills (if skill is a name)
         #[arg(short, long, default_value = "./skills")]
         skills_dir: PathBuf,
+    },
+
+    /// Launch interactive TUI demo
+    Tui {
+        /// Directory containing skills
+        #[arg(short, long, default_value = "./skills")]
+        skills_dir: PathBuf,
+
+        /// Run in mock mode (no API key required)
+        #[arg(long)]
+        mock: bool,
+
+        /// OpenAI API base URL
+        #[arg(long)]
+        api_base_url: Option<String>,
+
+        /// Model to use (default: gpt-4o-mini)
+        #[arg(long, default_value = "gpt-4o-mini")]
+        model: String,
     },
 
     // ========== Registry Management Commands ==========
@@ -859,6 +879,20 @@ async fn main() -> Result<()> {
 
         Commands::Repl { skill, skills_dir } => {
             run_repl(&skill, &skills_dir, &config).await?;
+        }
+
+        Commands::Tui { skills_dir, mock, api_base_url, model } => {
+            // Auto-detect mock mode if no OPENAI_API_KEY
+            let use_mock = mock || std::env::var("OPENAI_API_KEY").is_err();
+
+            let tui_config = tui::TuiConfig {
+                skills_dir,
+                mock_mode: use_mock,
+                api_base_url,
+                model,
+            };
+
+            tui::run(tui_config).await?;
         }
 
         // ========== Registry Management Commands ==========

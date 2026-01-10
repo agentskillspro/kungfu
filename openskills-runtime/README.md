@@ -30,6 +30,7 @@ The runtime auto-detects the mode: if a `scripts/` directory exists, it runs as 
 - **Resource Limits**: Configurable CPU (fuel metering), memory, and timeout limits
 - **Hot Reload**: Automatic skill reloading during development
 - **REST API**: HTTP API for skill discovery and execution
+- **Interactive TUI**: Terminal UI demo with chat and skill execution
 - **TLS/HTTPS**: Built-in TLS support for secure connections
 - **API Key Auth**: Optional API key authentication for protected endpoints
 - **Single Binary**: No runtime dependencies, works on Linux, macOS, and Windows
@@ -49,6 +50,47 @@ The runtime auto-detects the mode: if a `scripts/` directory exists, it runs as 
 # Production setup (TLS + auth + rate limiting)
 ./openskills serve --tls-cert cert.pem --tls-key key.pem --api-key my-secret-key --rate-limit 100
 ```
+
+## Interactive TUI Demo
+
+The runtime includes an interactive terminal UI that showcases skill discovery, execution, and LLM-powered chat with automatic skill invocation.
+
+```bash
+# Run in mock mode (no API key required - great for demos)
+./openskills tui --mock
+
+# Run with real OpenAI API
+export OPENAI_API_KEY=sk-...
+./openskills tui --skills-dir ./skills
+
+# Specify a different model
+./openskills tui --model gpt-4o
+```
+
+### TUI Features
+
+| Tab | Description |
+|-----|-------------|
+| **Chat** (1) | Interactive conversation with LLM - skills are automatically invoked based on context |
+| **Skills** (2) | Browse available skills, view details, and execute with JSON input |
+
+### Keyboard Shortcuts
+
+| Key | Action |
+|-----|--------|
+| `1` / `2` | Switch between Chat and Skills tabs |
+| `i` | Enter input mode (start typing) |
+| `Enter` | Send message / Execute skill |
+| `Esc` | Exit input mode / Close executor |
+| `↑` / `↓` | Navigate skills list or scroll chat |
+| `q` | Quit |
+
+### Mock Mode
+
+When running with `--mock`, the TUI simulates LLM responses and demonstrates skill invocation without requiring an API key. Try these prompts:
+- "Echo hello world" - triggers the echo skill
+- "What skills are available?" - lists available skills
+- "Calculate 2 + 2" - demonstrates skill execution
 
 ## Skill Format (Claude Skills Compatible)
 
@@ -300,6 +342,7 @@ curl -H "X-API-Key: my-secret-key" http://localhost:8400/v1/skills
 
 ```bash
 openskills serve [OPTIONS]           # Start the server
+openskills tui [OPTIONS]             # Launch interactive TUI demo
 openskills run <skill> --input '{}'  # Execute a skill directly
 openskills validate <path>           # Validate skill SKILL.md
 openskills doctor                    # Check system health
@@ -387,6 +430,7 @@ Comprehensive documentation is available in the `docs/` directory:
 - **Completed**: Version management with epoch timestamps
 - **Completed**: Container persistence for stateful workflows
 - **Completed**: GitHub tap system (Homebrew-style registry support)
+- **Completed**: Interactive TUI demo with chat and skill execution
 - **Future**: Skill marketplace UI
 - **Future**: Remote skill execution (distributed runtime)
 
