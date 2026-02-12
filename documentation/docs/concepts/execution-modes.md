@@ -1,6 +1,6 @@
 # Execution Modes
 
-OpenSkills supports two execution modes: Script and WASM. Each has different trade-offs.
+KungFu supports two execution modes: Script and WASM. Each has different trade-offs.
 
 ## Comparison
 
@@ -21,7 +21,7 @@ Scripts run directly on the host system, just like Claude Code executes skills.
 
 ```
 ┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   OpenSkills     │────▶│  Python/Bash     │────▶│     Output       │
+│   KungFu     │────▶│  Python/Bash     │────▶│     Output       │
 │    Runtime       │     │    Process       │     │                  │
 └──────────────────┘     └──────────────────┘     └──────────────────┘
         │                        │
@@ -98,7 +98,7 @@ echo "{\"echo\": \"$MESSAGE\", \"length\": ${#MESSAGE}}"
 The runtime analyzes scripts to detect dependencies:
 
 ```bash
-openskills info my-skill
+kungfu info my-skill
 ```
 
 ```
@@ -131,7 +131,7 @@ WebAssembly modules run in a secure sandbox with explicit capability grants.
 
 ```
 ┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   OpenSkills     │────▶│  WASM Sandbox    │────▶│     Output       │
+│   KungFu     │────▶│  WASM Sandbox    │────▶│     Output       │
 │    Runtime       │     │   (wasmtime)     │     │                  │
 └──────────────────┘     └──────────────────┘     └──────────────────┘
         │                        │
@@ -172,7 +172,7 @@ capabilities:
 
 ### Host Functions
 
-WASM modules can import functions from the `openskills` module:
+WASM modules can import functions from the `kungfu` module:
 
 ```rust
 // Logging

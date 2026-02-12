@@ -1,15 +1,15 @@
 //! Logger Demo WASM Skill
 //!
-//! Demonstrates using OpenSkills host functions for logging and time.
+//! Demonstrates using KungFu host functions for logging and time.
 
 use serde::{Deserialize, Serialize};
 use std::alloc::{alloc as allocate, Layout};
 use std::slice;
 
 // ===== Host Function Imports =====
-// These functions are provided by the OpenSkills runtime
+// These functions are provided by the KungFu runtime
 
-#[link(wasm_import_module = "openskills")]
+#[link(wasm_import_module = "kungfu")]
 extern "C" {
     /// Log an info message
     fn log_info(ptr: i32, len: i32);

@@ -10,12 +10,12 @@ Send a message and receive it back with metadata.
 
 Input:
 ```json
-{"message": "Hello, OpenSkills!"}
+{"message": "Hello, KungFu!"}
 ```
 
 Output:
 ```json
-{"echoed": "Hello, OpenSkills!", "length": 18}
+{"echoed": "Hello, KungFu!", "length": 18}
 ```
 
 ## Implementation

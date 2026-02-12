@@ -460,14 +460,14 @@ echo 'invalid json' | python scripts/main.py  # Invalid JSON
 ### Validation
 
 ```bash
-openskills validate ./my-skill
+kungfu validate ./my-skill
 ```
 
 ### Integration Test
 
 ```bash
 # Start server
-openskills serve --skills-dir . &
+kungfu serve --skills-dir . &
 
 # Test via API
 curl -X POST http://localhost:8400/v1/skills/execute \
@@ -475,7 +475,7 @@ curl -X POST http://localhost:8400/v1/skills/execute \
   -d '{"skill_name": "my-skill", "arguments": {"query": "test"}}'
 
 # Stop server
-pkill openskills
+pkill kungfu
 ```
 
 ## Debugging

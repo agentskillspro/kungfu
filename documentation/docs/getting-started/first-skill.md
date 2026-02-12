@@ -23,8 +23,8 @@ my-skill/
 ## Step 1: Create the Directory
 
 ```bash
-mkdir -p ~/.openskills/skills/word-counter/scripts
-cd ~/.openskills/skills/word-counter
+mkdir -p ~/.kungfu/skills/word-counter/scripts
+cd ~/.kungfu/skills/word-counter
 ```
 
 ## Step 2: Write the SKILL.md
@@ -143,7 +143,7 @@ chmod +x scripts/main.py
 ## Step 4: Validate the Skill
 
 ```bash
-openskills validate ~/.openskills/skills/word-counter
+kungfu validate ~/.kungfu/skills/word-counter
 ```
 
 Expected output:
@@ -164,7 +164,7 @@ Skill is valid!
 Run it directly:
 
 ```bash
-openskills run word-counter --input '{"text": "Hello world.\nThis is a test."}'
+kungfu run word-counter --input '{"text": "Hello world.\nThis is a test."}'
 ```
 
 Output:
@@ -181,7 +181,7 @@ Or via the API:
 
 ```bash
 # Make sure the server is running
-openskills serve --skills-dir ~/.openskills/skills &
+kungfu serve --skills-dir ~/.kungfu/skills &
 
 # Execute via API
 curl -X POST http://localhost:8400/v1/skills/execute \

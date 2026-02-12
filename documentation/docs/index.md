@@ -1,12 +1,12 @@
-# OpenSkills
+# KungFu
 
 **Build, share, and run Claude-compatible skills across any LLM provider.**
 
-OpenSkills is an open-source framework that brings the Claude Skills paradigm to any model with an OpenAI-compatible API. Write skills once, run them everywhere - from Claude to GPT to open-source models.
+KungFu is an open-source framework that brings the Claude Skills paradigm to any model with an OpenAI-compatible API. Write skills once, run them everywhere - from Claude to GPT to open-source models.
 
 ---
 
-## Why OpenSkills?
+## Why KungFu?
 
 <div class="grid cards" markdown>
 
@@ -36,11 +36,11 @@ OpenSkills is an open-source framework that brings the Claude Skills paradigm to
 
 ```bash
 # Download the latest release
-curl -sSL https://openskills.dev/install.sh | bash
+curl -sSL https://kungfu.dev/install.sh | bash
 
 # Or build from source
-git clone https://github.com/openskills/openskills
-cd openskills/openskills-runtime
+git clone https://github.com/kungfu-skills/kungfu
+cd kungfu
 cargo build --release
 ```
 
@@ -48,7 +48,7 @@ cargo build --release
 
 ```bash
 # Start the runtime
-openskills serve --skills-dir ./skills
+kungfu serve --skills-dir ./skills
 
 # Execute a skill
 curl -X POST http://localhost:8400/v1/skills/execute \
@@ -60,13 +60,13 @@ curl -X POST http://localhost:8400/v1/skills/execute \
 
 ```bash
 # Search for skills
-openskills search "pdf processing"
+kungfu search "pdf processing"
 
 # Install a skill
-openskills install pdf-processor
+kungfu install pdf-processor
 
 # Run the installed skill
-openskills run pdf-processor --input '{"file": "document.pdf"}'
+kungfu run pdf-processor --input '{"file": "document.pdf"}'
 ```
 
 ---
@@ -80,7 +80,7 @@ openskills run pdf-processor --input '{"file": "document.pdf"}'
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                     OpenSkills Runtime                          │
+│                     KungFu Runtime                          │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐ │
 │  │  Skill Catalog  │  │ Script Executor │  │  WASM Sandbox   │ │
 │  └─────────────────┘  └─────────────────┘  └─────────────────┘ │
@@ -90,7 +90,7 @@ openskills run pdf-processor --input '{"file": "document.pdf"}'
         ▼                     ▼                     ▼
 ┌───────────────┐     ┌───────────────┐     ┌───────────────┐
 │  Local Skills │     │    Registry   │     │ Private Repo  │
-│  ./skills/    │     │  openskills/  │     │  your-org/    │
+│  ./skills/    │     │  kungfu/  │     │  your-org/    │
 └───────────────┘     └───────────────┘     └───────────────┘
 ```
 
@@ -119,14 +119,14 @@ Detailed instructions for the LLM on how to use this skill...
 Show the model how to use this skill effectively.
 ```
 
-OpenSkills extends this format with optional runtime configuration for WASM execution:
+KungFu extends this format with optional runtime configuration for WASM execution:
 
 ```yaml
 ---
 name: my-skill
 description: What this skill does.
 
-# OpenSkills extensions (optional)
+# KungFu extensions (optional)
 runtime:
   type: wasm
   timeout_ms: 30000
@@ -146,7 +146,7 @@ capabilities:
 
 - [:material-rocket-launch: **Getting Started**](getting-started/index.md)
 
-    Install OpenSkills and run your first skill in 5 minutes.
+    Install KungFu and run your first skill in 5 minutes.
 
 - [:material-book-open-variant: **Core Concepts**](concepts/index.md)
 
@@ -166,12 +166,12 @@ capabilities:
 
 ## Community
 
-- [GitHub Repository](https://github.com/openskills/openskills) - Source code and issues
-- [Skill Registry](https://github.com/openskills/openskills-registry) - Browse and publish skills
-- [Discussions](https://github.com/openskills/openskills/discussions) - Ask questions and share ideas
+- [GitHub Repository](https://github.com/kungfu-skills/kungfu) - Source code and issues
+- [Skill Registry](https://github.com/kungfu-skills/kungfu-registry) - Browse and publish skills
+- [Discussions](https://github.com/kungfu-skills/kungfu/discussions) - Ask questions and share ideas
 
 ---
 
 ## License
 
-OpenSkills is open-source software licensed under the [MIT License](https://github.com/openskills/openskills/blob/main/LICENSE).
+KungFu is open-source software licensed under the [MIT License](https://github.com/kungfu-skills/kungfu/blob/main/LICENSE).

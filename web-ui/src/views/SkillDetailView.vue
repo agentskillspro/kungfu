@@ -5,6 +5,10 @@ import { useSkills } from '../composables/useSkills'
 import { useSkillExecution } from '../composables/useSkillExecution'
 import type { SkillDetails } from '../types/skill'
 import LoadingSpinner from '../components/common/LoadingSpinner.vue'
+import StatusBadge from '../components/common/StatusBadge.vue'
+import VersionHistory from '../components/version/VersionHistory.vue'
+import { securityApi } from '../api/security'
+import type { ScanResult } from '../types/security'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,10 +19,17 @@ const skill = ref<SkillDetails | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 
+// Security status
+const securityStatus = ref<ScanResult | null>(null)
+const securityLoading = ref(false)
+
 // Execution
 const { executing, result, execute } = useSkillExecution(skillName)
 const argsJson = ref('{}')
 const argsError = ref<string | null>(null)
+
+// Version management
+const showVersionPanel = ref(false)
 
 onMounted(async () => {
   loading.value = true
@@ -27,7 +38,36 @@ onMounted(async () => {
   if (!skill.value) {
     error.value = 'Skill not found'
   }
+
+  // Load security status
+  loadSecurityStatus()
 })
+
+async function loadSecurityStatus() {
+  securityLoading.value = true
+  try {
+    const allResults = await securityApi.getResults()
+    const skillResult = allResults.find(r => r.skill_name === skillName.value)
+    if (skillResult) {
+      securityStatus.value = skillResult
+    }
+  } catch (e) {
+    // Security status not available
+  } finally {
+    securityLoading.value = false
+  }
+}
+
+async function runSecurityScan() {
+  securityLoading.value = true
+  try {
+    securityStatus.value = await securityApi.scan(skillName.value)
+  } catch (e) {
+    console.error('Error scanning:', e)
+  } finally {
+    securityLoading.value = false
+  }
+}
 
 async function handleExecute() {
   argsError.value = null
@@ -46,6 +86,13 @@ function formatJson(value: unknown): string {
     return String(value)
   }
 }
+
+function handleVersionRollback() {
+  // Reload skill details after rollback
+  getSkillDetails(skillName.value).then(details => {
+    skill.value = details
+  })
+}
 </script>
 
 <template>
@@ -54,7 +101,7 @@ function formatJson(value: unknown): string {
     <nav class="mb-4">
       <ol class="flex items-center space-x-2 text-sm" style="color: var(--text-muted);">
         <li>
-          <router-link to="/" class="hover:underline" style="color: var(--text-muted);">Skills</router-link>
+          <router-link to="/skills" class="hover:underline" style="color: var(--text-muted);">Skills</router-link>
         </li>
         <li>
           <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
@@ -73,27 +120,114 @@ function formatJson(value: unknown): string {
     <!-- Error -->
     <div v-else-if="error" class="rounded-lg p-4" style="background-color: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.2);">
       <p class="text-sm" style="color: #ef4444;">{{ error }}</p>
-      <button class="mt-2 btn btn-secondary btn-sm" @click="router.push('/')">Back to Skills</button>
+      <button class="mt-2 btn btn-secondary btn-sm" @click="router.push('/skills')">Back to Skills</button>
     </div>
 
     <!-- Content -->
     <div v-else-if="skill" class="space-y-6">
       <!-- Header -->
       <div class="flex justify-between items-start">
-        <div>
-          <h1 class="text-2xl font-bold" style="color: var(--text-primary);">{{ skill.name }}</h1>
-          <p class="mt-1" style="color: var(--text-muted);">{{ skill.description }}</p>
+        <div class="flex items-center gap-4">
+          <div>
+            <div class="flex items-center gap-3">
+              <h1 class="text-2xl font-bold" style="color: var(--text-primary);">{{ skill.name }}</h1>
+              <!-- Security Status Badge -->
+              <StatusBadge
+                v-if="securityStatus"
+                :status="securityStatus.overall_status.toLowerCase() as any"
+                size="sm"
+              />
+              <span
+                v-else-if="securityLoading"
+                class="text-xs px-2 py-1 rounded"
+                style="background-color: var(--bg-tertiary); color: var(--text-muted);"
+              >
+                Checking...
+              </span>
+            </div>
+            <p class="mt-1" style="color: var(--text-muted);">{{ skill.description }}</p>
+          </div>
         </div>
-        <div class="flex space-x-2">
-          <router-link :to="`/skills/${skill.name}/edit`" class="btn btn-secondary">
+        <div class="flex items-center gap-2">
+          <button
+            class="btn btn-secondary"
+            @click="showVersionPanel = !showVersionPanel"
+            :class="{ 'btn-active': showVersionPanel }"
+          >
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z" />
+            </svg>
+            Versions
+          </button>
+          <button
+            v-if="!securityStatus"
+            class="btn btn-secondary"
+            @click="runSecurityScan"
+            :disabled="securityLoading"
+          >
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
+            </svg>
+            Scan
+          </button>
+          <router-link :to="`/skills/${skill.name}/edit`" class="btn btn-primary">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+            </svg>
             Edit
           </router-link>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Security Issues Banner -->
+      <div
+        v-if="securityStatus && securityStatus.issues.length > 0"
+        class="rounded-lg p-4"
+        :style="{
+          backgroundColor: securityStatus.overall_status === 'CRITICAL' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(234, 179, 8, 0.1)',
+          borderColor: securityStatus.overall_status === 'CRITICAL' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(234, 179, 8, 0.2)',
+          border: '1px solid',
+        }"
+      >
+        <div class="flex items-start gap-3">
+          <svg
+            class="w-5 h-5 mt-0.5"
+            :style="{ color: securityStatus.overall_status === 'CRITICAL' ? '#ef4444' : '#eab308' }"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <div>
+            <p
+              class="font-medium"
+              :style="{ color: securityStatus.overall_status === 'CRITICAL' ? '#ef4444' : '#eab308' }"
+            >
+              {{ securityStatus.issues.length }} security issue{{ securityStatus.issues.length !== 1 ? 's' : '' }} found
+            </p>
+            <ul class="mt-2 space-y-1 text-sm" style="color: var(--text-secondary);">
+              <li v-for="issue in securityStatus.issues.slice(0, 3)" :key="issue.message">
+                {{ issue.message }}
+              </li>
+              <li v-if="securityStatus.issues.length > 3" style="color: var(--text-muted);">
+                ...and {{ securityStatus.issues.length - 3 }} more
+              </li>
+            </ul>
+            <router-link
+              :to="`/security?skill=${skill.name}`"
+              class="inline-block mt-2 text-sm underline"
+              :style="{ color: securityStatus.overall_status === 'CRITICAL' ? '#ef4444' : '#eab308' }"
+            >
+              View full security report
+            </router-link>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- Left column: Info & Files -->
-        <div class="space-y-6">
+        <div class="lg:col-span-2 space-y-6">
           <!-- Metadata card -->
           <div class="card">
             <div class="card-header">Skill Information</div>
@@ -142,10 +276,7 @@ function formatJson(value: unknown): string {
               <pre class="whitespace-pre-wrap text-sm p-3 rounded-lg" style="background-color: var(--bg-tertiary); color: var(--text-primary);">{{ skill.instructions || 'No instructions provided.' }}</pre>
             </div>
           </div>
-        </div>
 
-        <!-- Right column: Execution -->
-        <div class="space-y-6">
           <!-- Execution panel -->
           <div class="card">
             <div class="card-header">Execute Skill</div>
@@ -190,7 +321,6 @@ function formatJson(value: unknown): string {
                 class="badge"
                 :class="{
                   'badge-green': result.status === 'ok',
-                  'badge-blue': false,
                 }"
                 :style="result.status === 'error' ? 'background-color: rgba(239, 68, 68, 0.1); color: #ef4444;' : result.status === 'timeout' ? 'background-color: rgba(234, 179, 8, 0.1); color: #eab308;' : ''"
               >
@@ -219,6 +349,14 @@ function formatJson(value: unknown): string {
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Right sidebar: Version History -->
+        <div v-if="showVersionPanel" class="space-y-6">
+          <VersionHistory
+            :skill-name="skill.name"
+            @rollback="handleVersionRollback"
+          />
         </div>
       </div>
     </div>

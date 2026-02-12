@@ -1,0 +1,112 @@
+# KungFu Runtime Docker Compose
+#
+# Usage:
+#   Development:  docker compose up
+#   Production:   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Services:
+#   - kungfu: The main runtime server
+#   - prometheus: Metrics collection (optional)
+#   - grafana: Metrics visualization (optional)
+
+version: '3.8'
+
+services:
+  # ============================================================================
+  # KungFu Runtime
+  # ============================================================================
+  kungfu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kungfu-runtime:latest
+    container_name: kungfu-runtime
+    ports:
+      - "8400:8400"
+    volumes:
+      # Mount skills directory (required)
+      - ./skills:/skills:ro
+      # Mount data directory for persistence
+      - kungfu-data:/data
+      # Optional: Mount custom config
+      # - ./kungfu.toml:/config/kungfu.toml:ro
+    environment:
+      - KUNGFU_HOST=0.0.0.0
+      - KUNGFU_PORT=8400
+      - KUNGFU_SKILLS_DIR=/skills
+      # Enable hot reload in development
+      - KUNGFU_HOT_RELOAD=true
+      # Uncomment for API key authentication
+      # - KUNGFU_API_KEY=your-secret-key
+      # Uncomment for metrics
+      # - KUNGFU_ENABLE_METRICS=true
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8400/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - kungfu-network
+
+  # ============================================================================
+  # Prometheus (Optional - for metrics collection)
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: kungfu-prometheus
+    profiles:
+      - monitoring
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - kungfu-network
+    depends_on:
+      - kungfu
+
+  # ============================================================================
+  # Grafana (Optional - for visualization)
+  # ============================================================================
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: kungfu-grafana
+    profiles:
+      - monitoring
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    networks:
+      - kungfu-network
+    depends_on:
+      - prometheus
+
+# ============================================================================
+# Networks
+# ============================================================================
+networks:
+  kungfu-network:
+    driver: bridge
+
+# ============================================================================
+# Volumes
+# ============================================================================
+volumes:
+  kungfu-data:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local

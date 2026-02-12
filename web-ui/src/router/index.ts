@@ -1,8 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
+  // Dashboard (new home)
   {
     path: '/',
+    name: 'dashboard',
+    component: () => import('../views/DashboardView.vue'),
+    meta: { title: 'Dashboard' },
+  },
+
+  // Skills routes
+  {
+    path: '/skills',
     name: 'skills-list',
     component: () => import('../views/SkillsListView.vue'),
     meta: { title: 'Skills' },
@@ -27,6 +36,40 @@ const routes = [
     props: true,
     meta: { title: 'Edit Skill' },
   },
+
+  // Agent directories (skill discovery)
+  {
+    path: '/agents',
+    name: 'agents-list',
+    component: () => import('../views/AgentsListView.vue'),
+    meta: { title: 'Agent Directories' },
+  },
+
+  // Package manager
+  {
+    path: '/packages',
+    name: 'packages',
+    component: () => import('../views/PackagesView.vue'),
+    meta: { title: 'Package Manager' },
+  },
+
+  // Security scanner
+  {
+    path: '/security',
+    name: 'security',
+    component: () => import('../views/SecurityView.vue'),
+    meta: { title: 'Security Scanner' },
+  },
+
+  // Audit log
+  {
+    path: '/audit',
+    name: 'audit',
+    component: () => import('../views/AuditView.vue'),
+    meta: { title: 'Audit Log' },
+  },
+
+  // 404
   {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
@@ -42,5 +85,5 @@ export const router = createRouter({
 
 // Update document title on navigation
 router.beforeEach((to) => {
-  document.title = `${to.meta.title || 'OpenSkills'} | OpenSkills`
+  document.title = `${to.meta.title || 'KungFu'} | KungFu`
 })

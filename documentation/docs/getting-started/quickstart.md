@@ -1,21 +1,21 @@
 # Quick Start
 
-Get OpenSkills running in 5 minutes.
+Get KungFu running in 5 minutes.
 
 ## Start the Runtime
 
 ```bash
 # Start with default settings
-openskills serve
+kungfu serve
 
 # Or specify a skills directory
-openskills serve --skills-dir ./my-skills --port 8400
+kungfu serve --skills-dir ./my-skills --port 8400
 ```
 
 You should see:
 
 ```
-OpenSkills Runtime v0.1.0
+KungFu Runtime v0.1.0
 Listening on http://127.0.0.1:8400
 Skills loaded: 3
 ```
@@ -52,7 +52,7 @@ curl -X POST http://localhost:8400/v1/skills/execute \
   -H "Content-Type: application/json" \
   -d '{
     "skill_name": "echo-test",
-    "arguments": {"message": "Hello, OpenSkills!"}
+    "arguments": {"message": "Hello, KungFu!"}
   }'
 ```
 
@@ -62,7 +62,7 @@ Response:
 {
   "status": "ok",
   "output": {
-    "echo": "Hello, OpenSkills!",
+    "echo": "Hello, KungFu!",
     "length": 18
   },
   "metadata": {
@@ -78,36 +78,36 @@ You can also run skills directly without the server:
 
 ```bash
 # Run a skill with JSON input
-openskills run echo-test --input '{"message": "Hello from CLI"}'
+kungfu run echo-test --input '{"message": "Hello from CLI"}'
 
 # Run with input from a file
-openskills run my-skill --input-file data.json
+kungfu run my-skill --input-file data.json
 
 # Run with input from stdin
-echo '{"message": "piped input"}' | openskills run echo-test
+echo '{"message": "piped input"}' | kungfu run echo-test
 ```
 
 ## Install Skills from Registry
 
 ```bash
 # Update your local index
-openskills update
+kungfu update
 
 # Search for skills
-openskills search "calculator"
+kungfu search "calculator"
 
 # Install a skill
-openskills install calculator
+kungfu install calculator
 
 # Run the installed skill
-openskills run calculator --input '{"expression": "2 + 2"}'
+kungfu run calculator --input '{"expression": "2 + 2"}'
 ```
 
 ## View Skill Information
 
 ```bash
 # Show skill details
-openskills info echo-test
+kungfu info echo-test
 ```
 
 Output:
@@ -116,7 +116,7 @@ Output:
 Skill: echo-test
 Description: Echoes back the input message. Use for testing.
 Execution Mode: script
-Location: /home/user/.openskills/skills/echo-test
+Location: /home/user/.kungfu/skills/echo-test
 
 Scripts:
   - scripts/main.py
@@ -151,7 +151,7 @@ For production deployments, enable TLS and authentication:
 openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes
 
 # Run with TLS and API key
-openskills serve \
+kungfu serve \
   --tls-cert cert.pem \
   --tls-key key.pem \
   --api-key "your-secret-api-key" \

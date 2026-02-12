@@ -7,14 +7,14 @@ Learn to discover, install, and manage skills from registries.
 Before searching or installing, update your local index:
 
 ```bash
-openskills update
+kungfu update
 ```
 
 This downloads the latest `index.db` from all configured registries.
 
 ```
 Updating registries...
-  ✓ openskills-public: 156 skills (12 new)
+  ✓ kungfu-public: 156 skills (12 new)
   ✓ my-private: 23 skills (2 new)
 Index updated successfully.
 ```
@@ -24,7 +24,7 @@ Index updated successfully.
 ### Basic Search
 
 ```bash
-openskills search "calculator"
+kungfu search "calculator"
 ```
 
 Output:
@@ -34,28 +34,28 @@ Found 3 skills matching "calculator":
 
   calculator [VERIFIED]
     Evaluates mathematical expressions safely.
-    Registry: openskills-public
+    Registry: kungfu-public
 
   scientific-calc [VERIFIED]
     Scientific calculator with trig, log, and constants.
-    Registry: openskills-public
+    Registry: kungfu-public
 
   matrix-calc [UNVERIFIED]
     Matrix operations and linear algebra.
-    Registry: openskills-public
+    Registry: kungfu-public
 ```
 
 ### Search Options
 
 ```bash
 # Search only verified skills
-openskills search "pdf" --verified
+kungfu search "pdf" --verified
 
 # Search in specific registry
-openskills search "internal" --registry my-private
+kungfu search "internal" --registry my-private
 
 # Show more details
-openskills search "api" --verbose
+kungfu search "api" --verbose
 ```
 
 ### Search Syntax
@@ -72,46 +72,46 @@ openskills search "api" --verbose
 ### Basic Install
 
 ```bash
-openskills install calculator
+kungfu install calculator
 ```
 
 Output:
 
 ```
 Installing calculator...
-  Downloading from openskills-public...
+  Downloading from kungfu-public...
   Verifying package...
   ✓ Installed calculator v1.0.0
 
-Installed to: ~/.openskills/skills/calculator/
+Installed to: ~/.kungfu/skills/calculator/
 ```
 
 ### Install Options
 
 ```bash
 # Install from specific registry
-openskills install my-skill --registry my-private
+kungfu install my-skill --registry my-private
 
 # Install specific version
-openskills install calculator@1.2.0
+kungfu install calculator@1.2.0
 
 # Install to custom directory
-openskills install calculator --skills-dir ./my-skills
+kungfu install calculator --skills-dir ./my-skills
 
 # Force reinstall
-openskills install calculator --force
+kungfu install calculator --force
 ```
 
 ### Install Multiple Skills
 
 ```bash
-openskills install calculator pdf-processor json-validator
+kungfu install calculator pdf-processor json-validator
 ```
 
 ## Viewing Skill Information
 
 ```bash
-openskills info calculator
+kungfu info calculator
 ```
 
 Output:
@@ -119,9 +119,9 @@ Output:
 ```
 Skill: calculator
 Version: 1.0.0
-Author: OpenSkills Team
+Author: KungFu Team
 License: MIT
-Registry: openskills-public
+Registry: kungfu-public
 Status: VERIFIED
 
 Description:
@@ -134,7 +134,7 @@ Capabilities:
   - http: false
 
 Installation:
-  Path: ~/.openskills/skills/calculator/
+  Path: ~/.kungfu/skills/calculator/
   Installed: 2024-01-15 10:30:00
 ```
 
@@ -142,10 +142,10 @@ Installation:
 
 ```bash
 # Show SKILL.md content
-openskills info calculator --content
+kungfu info calculator --content
 
 # Show raw SKILL.md
-openskills info calculator --raw
+kungfu info calculator --raw
 ```
 
 ## Listing Skills
@@ -153,7 +153,7 @@ openskills info calculator --raw
 ### List Installed
 
 ```bash
-openskills list
+kungfu list
 ```
 
 Output:
@@ -172,13 +172,13 @@ Installed skills:
 
 ```bash
 # Show more details
-openskills list --verbose
+kungfu list --verbose
 
 # List only local skills
-openskills list --local
+kungfu list --local
 
 # List only registry skills
-openskills list --registry
+kungfu list --registry
 ```
 
 ## Updating Skills
@@ -186,7 +186,7 @@ openskills list --registry
 ### Update All
 
 ```bash
-openskills upgrade
+kungfu upgrade
 ```
 
 Checks all installed skills for updates.
@@ -194,13 +194,13 @@ Checks all installed skills for updates.
 ### Update Specific Skill
 
 ```bash
-openskills upgrade calculator
+kungfu upgrade calculator
 ```
 
 ### Check for Updates
 
 ```bash
-openskills upgrade --check
+kungfu upgrade --check
 ```
 
 Shows available updates without installing.
@@ -208,7 +208,7 @@ Shows available updates without installing.
 ## Removing Skills
 
 ```bash
-openskills uninstall calculator
+kungfu uninstall calculator
 ```
 
 Output:
@@ -224,10 +224,10 @@ Skill uninstalled.
 
 ```bash
 # Remove without confirmation
-openskills uninstall calculator --yes
+kungfu uninstall calculator --yes
 
 # Remove multiple skills
-openskills uninstall calculator pdf-processor
+kungfu uninstall calculator pdf-processor
 ```
 
 ## Managing Registries
@@ -235,7 +235,7 @@ openskills uninstall calculator pdf-processor
 ### List Registries
 
 ```bash
-openskills registry list
+kungfu registry list
 ```
 
 Output:
@@ -243,8 +243,8 @@ Output:
 ```
 Configured registries:
 
-  openskills-public (priority: 100)
-    URL: https://raw.githubusercontent.com/openskills/openskills-registry/main
+  kungfu-public (priority: 100)
+    URL: https://raw.githubusercontent.com/kungfu/kungfu-registry/main
     Skills: 156
     Last sync: 2024-01-15 10:30:00
 
@@ -257,7 +257,7 @@ Configured registries:
 ### Add Registry
 
 ```bash
-openskills registry add my-registry https://example.com/registry
+kungfu registry add my-registry https://example.com/registry
 ```
 
 Or in configuration:
@@ -272,13 +272,13 @@ priority = 75
 ### Remove Registry
 
 ```bash
-openskills registry remove my-registry
+kungfu registry remove my-registry
 ```
 
 ### Registry Status
 
 ```bash
-openskills registry status
+kungfu registry status
 ```
 
 Shows sync status, skill counts, and last update times.
@@ -289,14 +289,14 @@ Shows sync status, skill counts, and last update times.
 
 ```bash
 # Use GitHub token
-openskills auth github --token ghp_xxxx
+kungfu auth github --token ghp_xxxx
 # Or: export GITHUB_TOKEN=ghp_xxxx
 
 # Use API key for custom registry
-openskills auth api-key --name my-registry --key xxxx
+kungfu auth api-key --name my-registry --key xxxx
 
 # Check auth status
-openskills auth status
+kungfu auth status
 ```
 
 ## Caching
@@ -304,7 +304,7 @@ openskills auth status
 Skills are cached locally after download:
 
 ```
-~/.openskills/
+~/.kungfu/
 ├── cache/
 │   ├── index.db              # Merged registry index
 │   └── packages/             # Downloaded skill packages
@@ -318,11 +318,11 @@ Skills are cached locally after download:
 ### Clear Cache
 
 ```bash
-openskills cache clear
+kungfu cache clear
 ```
 
 ### Cache Size
 
 ```bash
-openskills cache status
+kungfu cache status
 ```

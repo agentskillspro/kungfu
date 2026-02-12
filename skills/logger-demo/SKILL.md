@@ -1,6 +1,6 @@
 # Logger Demo
 
-Demonstrates OpenSkills host functions including:
+Demonstrates KungFu host functions including:
 - Logging (log_info, log_warn, log_error, log_debug)
 - Time (time_now)
 - Environment variables (env_get)

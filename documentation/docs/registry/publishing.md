@@ -1,6 +1,6 @@
 # Publishing Skills
 
-Share your skills with the community by publishing to the OpenSkills Registry.
+Share your skills with the community by publishing to the KungFu Registry.
 
 ## Before You Publish
 
@@ -37,7 +37,7 @@ my-skill/
 ## Step 1: Validate Your Skill
 
 ```bash
-openskills validate ./my-skill
+kungfu validate ./my-skill
 ```
 
 Expected output:
@@ -61,10 +61,10 @@ Fix any errors before proceeding.
 
 ```bash
 # Run your skill
-openskills run my-skill --input '{"test": "input"}'
+kungfu run my-skill --input '{"test": "input"}'
 
 # Serve and test via API
-openskills serve --skills-dir .
+kungfu serve --skills-dir .
 curl -X POST http://localhost:8400/v1/skills/execute \
   -H "Content-Type: application/json" \
   -d '{"skill_name": "my-skill", "arguments": {"test": "input"}}'
@@ -76,8 +76,8 @@ curl -X POST http://localhost:8400/v1/skills/execute \
 
 ```bash
 # Fork on GitHub, then clone
-git clone https://github.com/YOUR-USERNAME/openskills-registry
-cd openskills-registry
+git clone https://github.com/YOUR-USERNAME/kungfu-registry
+cd kungfu-registry
 ```
 
 ### Add Your Skill
@@ -140,7 +140,7 @@ When should someone use this skill?
 - requests library
 
 ### Testing
-- [ ] Validated with `openskills validate`
+- [ ] Validated with `kungfu validate`
 - [ ] Tested locally
 - [ ] Example input/output verified
 
@@ -168,7 +168,7 @@ When should someone use this skill?
 3. **Merge & Index**
    - PR merged as **UNVERIFIED**
    - Skill appears in registry index
-   - Available via `openskills install`
+   - Available via `kungfu install`
 
 4. **Verification**
    - After community testing

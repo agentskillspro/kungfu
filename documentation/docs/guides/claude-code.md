@@ -1,12 +1,12 @@
 # Claude Code Integration
 
-OpenSkills is fully compatible with Claude Code. This guide covers using skills in Claude Code and developing skills for both platforms.
+KungFu is fully compatible with Claude Code. This guide covers using skills in Claude Code and developing skills for both platforms.
 
 ## Claude Skills Compatibility
 
-OpenSkills uses the same skill format as Claude Code:
+KungFu uses the same skill format as Claude Code:
 
-| Feature | Claude Code | OpenSkills |
+| Feature | Claude Code | KungFu |
 |---------|-------------|------------|
 | SKILL.md format | ✓ | ✓ |
 | YAML frontmatter | ✓ | ✓ |
@@ -16,7 +16,7 @@ OpenSkills uses the same skill format as Claude Code:
 | Input/output schemas | ✗ | ✓ (optional) |
 | Capabilities | ✗ | ✓ (optional) |
 
-## Using OpenSkills with Claude Code
+## Using KungFu with Claude Code
 
 ### Local Skills
 
@@ -76,18 +76,18 @@ description: What this skill does. Use when you need to...
 Instructions for using this skill...
 ```
 
-This works in both Claude Code and OpenSkills.
+This works in both Claude Code and KungFu.
 
-### With OpenSkills Extensions
+### With KungFu Extensions
 
-For OpenSkills features, add optional fields:
+For KungFu features, add optional fields:
 
 ```yaml
 ---
 name: my-skill
 description: What this skill does.
 
-# OpenSkills extensions (ignored by Claude Code)
+# KungFu extensions (ignored by Claude Code)
 runtime:
   timeout_ms: 30000
 
@@ -123,7 +123,7 @@ import json
 import os
 import sys
 
-# Works in both Claude Code and OpenSkills
+# Works in both Claude Code and KungFu
 input_json = os.environ.get('SKILL_INPUT')
 if not input_json:
     input_json = sys.stdin.read()
@@ -137,7 +137,7 @@ data = json.loads(input_json) if input_json else {}
 
 ```python
 #!/usr/bin/env python3
-"""Compatible with Claude Code and OpenSkills."""
+"""Compatible with Claude Code and KungFu."""
 
 import json
 import os
@@ -166,7 +166,7 @@ if __name__ == '__main__':
 #!/bin/bash
 set -e
 
-# Works in both Claude Code and OpenSkills
+# Works in both Claude Code and KungFu
 INPUT="${SKILL_INPUT:-$(cat)}"
 
 # Parse with jq
@@ -206,17 +206,17 @@ with open(config_path) as f:
 
 ## Testing Locally
 
-### Test with OpenSkills CLI
+### Test with KungFu CLI
 
 ```bash
 # Validate
-openskills validate ./my-skill
+kungfu validate ./my-skill
 
 # Run
-openskills run my-skill --input '{"query": "test"}'
+kungfu run my-skill --input '{"query": "test"}'
 
 # Serve
-openskills serve --skills-dir ./my-skill
+kungfu serve --skills-dir ./my-skill
 ```
 
 ### Test for Claude Code
@@ -231,14 +231,14 @@ SKILL_INPUT='{"query": "test"}' python my-skill/scripts/main.py
 
 ## Migrating Existing Skills
 
-### From Claude Code to OpenSkills
+### From Claude Code to KungFu
 
 1. **Copy the skill directory** - No changes needed for basic skills
 2. **Add optional schemas** - For input validation
 3. **Add capabilities** - For WASM sandboxing
-4. **Test with OpenSkills** - `openskills validate && openskills run`
+4. **Test with KungFu** - `kungfu validate && kungfu run`
 
-### From OpenSkills to Claude Code
+### From KungFu to Claude Code
 
 1. **Remove WASM files** - Claude Code uses scripts only
 2. **Ensure script entry point** - `scripts/main.py` or `scripts/main.sh`

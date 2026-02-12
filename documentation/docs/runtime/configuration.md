@@ -1,6 +1,6 @@
 # Configuration
 
-Complete reference for configuring the OpenSkills runtime.
+Complete reference for configuring the KungFu runtime.
 
 ## Configuration Sources
 
@@ -8,13 +8,13 @@ Configuration is loaded in order of priority:
 
 1. **Command-line flags** (highest priority)
 2. **Environment variables**
-3. **Configuration file** (`openskills.toml`)
+3. **Configuration file** (`kungfu.toml`)
 4. **Default values** (lowest priority)
 
 ## Command-Line Flags
 
 ```bash
-openskills serve [OPTIONS]
+kungfu serve [OPTIONS]
 
 Options:
   --host <HOST>              Bind address [default: 127.0.0.1]
@@ -46,29 +46,29 @@ Options:
 
 ## Environment Variables
 
-All options can be set via environment variables with `OPENSKILLS_` prefix:
+All options can be set via environment variables with `KUNGFU_` prefix:
 
 | Variable | Description |
 |----------|-------------|
-| `OPENSKILLS_HOST` | Bind address |
-| `OPENSKILLS_PORT` | Port number |
-| `OPENSKILLS_SKILLS_DIR` | Skills directory |
-| `OPENSKILLS_TLS_CERT` | TLS certificate path |
-| `OPENSKILLS_TLS_KEY` | TLS key path |
-| `OPENSKILLS_API_KEY` | API key for authentication |
-| `OPENSKILLS_LOG_LEVEL` | Logging level |
+| `KUNGFU_HOST` | Bind address |
+| `KUNGFU_PORT` | Port number |
+| `KUNGFU_SKILLS_DIR` | Skills directory |
+| `KUNGFU_TLS_CERT` | TLS certificate path |
+| `KUNGFU_TLS_KEY` | TLS key path |
+| `KUNGFU_API_KEY` | API key for authentication |
+| `KUNGFU_LOG_LEVEL` | Logging level |
 
 Example:
 
 ```bash
-export OPENSKILLS_PORT=9000
-export OPENSKILLS_API_KEY=secret123
-openskills serve
+export KUNGFU_PORT=9000
+export KUNGFU_API_KEY=secret123
+kungfu serve
 ```
 
 ## Configuration File
 
-Create `openskills.toml` in the current directory or `~/.openskills/config.toml`:
+Create `kungfu.toml` in the current directory or `~/.kungfu/config.toml`:
 
 ```toml
 # Server settings
@@ -112,7 +112,7 @@ allow_all = true          # Allow all skills
 [logging]
 level = "info"            # error, warn, info, debug, trace
 format = "pretty"         # pretty, json, compact
-audit_file = "/var/log/openskills/audit.log"
+audit_file = "/var/log/kungfu/audit.log"
 
 # Metrics
 [metrics]
@@ -121,8 +121,8 @@ path = "/metrics"
 
 # Registry configuration
 [[registry]]
-name = "openskills-public"
-url = "https://raw.githubusercontent.com/openskills/openskills-registry/main"
+name = "kungfu-public"
+url = "https://raw.githubusercontent.com/kungfu/kungfu-registry/main"
 priority = 100
 
 [[registry]]
@@ -247,18 +247,18 @@ host = "0.0.0.0"
 port = 443
 
 [tls]
-cert = "/etc/ssl/certs/openskills.pem"
-key = "/etc/ssl/private/openskills.key"
+cert = "/etc/ssl/certs/kungfu.pem"
+key = "/etc/ssl/private/kungfu.key"
 
 [auth]
-api_key = "${OPENSKILLS_API_KEY}"
+api_key = "${KUNGFU_API_KEY}"
 
 [rate_limit]
 requests_per_minute = 100
 burst = 25
 
 [skills]
-path = "/var/lib/openskills/skills"
+path = "/var/lib/kungfu/skills"
 watch = false
 
 [runtime]
@@ -268,7 +268,7 @@ max_memory_mb = 64
 [logging]
 level = "info"
 format = "json"
-audit_file = "/var/log/openskills/audit.log"
+audit_file = "/var/log/kungfu/audit.log"
 
 [metrics]
 enabled = true

@@ -4,20 +4,22 @@ on:
   push:
     branches: [main]
     paths:
-      - 'openskills-runtime/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/rust.yml'
   pull_request:
     branches: [main]
     paths:
-      - 'openskills-runtime/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/rust.yml'
 
 env:
   CARGO_TERM_COLOR: always
-
-defaults:
-  run:
-    working-directory: openskills-runtime
 
 jobs:
   check:
@@ -27,8 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: openskills-runtime
       - name: Run cargo check
         run: cargo check --all-features
 
@@ -52,8 +52,6 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: openskills-runtime
       - name: Run cargo clippy
         run: cargo clippy --all-features -- -D warnings
 
@@ -64,8 +62,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: openskills-runtime
       - name: Run tests
         run: cargo test --all-features
 
@@ -76,14 +72,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: openskills-runtime
       - name: Build runtime
         run: cargo build --release
       - name: Validate example skills
         run: |
-          echo "Validating skills in ../skills directory..."
-          for skill_dir in ../skills/*/; do
+          echo "Validating skills in skills directory..."
+          for skill_dir in skills/*/; do
             skill_name=$(basename "$skill_dir")
             echo "Validating skill: $skill_name"
 
@@ -94,7 +88,7 @@ jobs:
             fi
 
             # Validate using the runtime
-            ./target/release/openskills validate "$skill_dir"
+            ./target/release/kungfu validate "$skill_dir"
           done
           echo "All skills validated successfully!"
 
@@ -106,27 +100,25 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: openskills-linux-x86_64
+            artifact: kungfu-linux-x86_64
           - os: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            artifact: openskills-linux-aarch64
+            artifact: kungfu-linux-aarch64
           - os: macos-latest
             target: x86_64-apple-darwin
-            artifact: openskills-macos-x86_64
+            artifact: kungfu-macos-x86_64
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: openskills-macos-aarch64
+            artifact: kungfu-macos-aarch64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: openskills-windows-x86_64.exe
+            artifact: kungfu-windows-x86_64.exe
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: openskills-runtime
 
       - name: Install cross-compilation tools (Linux aarch64)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
@@ -141,18 +133,18 @@ jobs:
       - name: Rename binary (Unix)
         if: runner.os != 'Windows'
         run: |
-          cp target/${{ matrix.target }}/release/openskills-runtime ${{ matrix.artifact }}
+          cp target/${{ matrix.target }}/release/kungfu ${{ matrix.artifact }}
 
       - name: Rename binary (Windows)
         if: runner.os == 'Windows'
         run: |
-          cp target/${{ matrix.target }}/release/openskills-runtime.exe ${{ matrix.artifact }}
+          cp target/${{ matrix.target }}/release/kungfu.exe ${{ matrix.artifact }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: openskills-runtime/${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
 
   release:
     name: Release
@@ -172,7 +164,7 @@ jobs:
       - name: Get version
         id: version
         run: |
-          VERSION=$(grep '^version' openskills-runtime/Cargo.toml | head -1 | cut -d '"' -f 2)
+          VERSION=$(grep '^version' Cargo.toml | head -1 | cut -d '"' -f 2)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
       - name: Create release (if tag exists)

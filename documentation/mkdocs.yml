@@ -1,8 +1,8 @@
-site_name: OpenSkills Documentation
+site_name: KungFu Documentation
 site_description: Build, share, and run Claude-compatible skills across any LLM provider
-site_url: https://openskills.dev
-repo_url: https://github.com/openskills/openskills
-repo_name: openskills/openskills
+site_url: https://kungfu.dev
+repo_url: https://github.com/openskills/kungfu
+repo_name: kungfu/kungfu
 
 theme:
   name: material
@@ -57,6 +57,7 @@ nav:
     - Private Registries: registry/private-registries.md
   - Guides:
     - Skill Authoring: guides/skill-authoring.md
+    - Web UI: guides/web-ui.md
     - Best Practices: guides/best-practices.md
     - Claude Code Integration: guides/claude-code.md
   - Reference:
@@ -86,4 +87,4 @@ plugins:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/openskills/openskills
+      link: https://github.com/openskills/kungfu

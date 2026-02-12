@@ -1,16 +1,16 @@
 # Getting Started
 
-Welcome to OpenSkills! This guide will help you get up and running quickly.
+Welcome to KungFu! This guide will help you get up and running quickly.
 
-## What is OpenSkills?
+## What is KungFu?
 
-OpenSkills is a runtime and SDK for executing **Claude Skills** - reusable task-specific capabilities that extend what LLMs can do. Skills are declarative packages that bundle:
+KungFu is a runtime and SDK for executing **Claude Skills** - reusable task-specific capabilities that extend what LLMs can do. Skills are declarative packages that bundle:
 
 - **Instructions** - How the LLM should use the skill
 - **Execution logic** - Python scripts or WASM modules that do the actual work
 - **Capability requirements** - What permissions the skill needs
 
-## Why Use OpenSkills?
+## Why Use KungFu?
 
 | Feature | Benefit |
 |---------|---------|
@@ -28,7 +28,7 @@ OpenSkills is a runtime and SDK for executing **Claude Skills** - reusable task-
 
 ## Quick Links
 
-- [Installation](installation.md) - Install the OpenSkills runtime
+- [Installation](installation.md) - Install the KungFu runtime
 - [Quick Start](quickstart.md) - Run your first skill in 5 minutes
 - [Your First Skill](first-skill.md) - Write a skill from scratch
 
@@ -36,7 +36,7 @@ OpenSkills is a runtime and SDK for executing **Claude Skills** - reusable task-
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                   OpenSkills Runtime                    │
+│                   KungFu Runtime                    │
 ├─────────────────────────────────────────────────────────┤
 │                                                         │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐ │
@@ -63,4 +63,4 @@ The runtime provides:
 
 ## Next Steps
 
-Start with the [Installation Guide](installation.md) to get the OpenSkills runtime on your system.
+Start with the [Installation Guide](installation.md) to get the KungFu runtime on your system.

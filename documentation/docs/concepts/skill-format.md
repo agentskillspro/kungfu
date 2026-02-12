@@ -83,7 +83,7 @@ description: |
 # Max 1024 characters
 
 # ============================================
-# OPTIONAL FIELDS (OpenSkills Extensions)
+# OPTIONAL FIELDS (KungFu Extensions)
 # ============================================
 
 # Runtime Configuration

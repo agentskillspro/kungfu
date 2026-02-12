@@ -8,7 +8,7 @@ WASM skills run in an isolated sandbox with explicit capability grants:
 
 ```
 ┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   OpenSkills     │────▶│  WASM Sandbox    │────▶│     Output       │
+│   KungFu     │────▶│  WASM Sandbox    │────▶│     Output       │
 │    Runtime       │     │   (wasmtime)     │     │                  │
 └──────────────────┘     └──────────────────┘     └──────────────────┘
         │                        ▲
@@ -111,7 +111,7 @@ Execution is terminated if it exceeds the timeout.
 
 ## Host Functions
 
-WASM modules can import functions from the `openskills` namespace.
+WASM modules can import functions from the `kungfu` namespace.
 
 ### Logging
 
@@ -289,7 +289,7 @@ $WASI_SDK/bin/clang --sysroot=$WASI_SDK/share/wasi-sysroot \
 
 ```rust
 mod host {
-    #[link(wasm_import_module = "openskills")]
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn log_info(ptr: i32, len: i32);
     }
@@ -306,7 +306,7 @@ fn log(message: &str) {
 
 ```rust
 mod host {
-    #[link(wasm_import_module = "openskills")]
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn http_get(url_ptr: i32, url_len: i32) -> i32;
         pub fn http_response_len() -> i32;
@@ -337,7 +337,7 @@ fn fetch(url: &str) -> Result<String, &'static str> {
 WASM logs appear in the runtime output:
 
 ```bash
-openskills serve --log-level debug
+kungfu serve --log-level debug
 ```
 
 ### Test Locally
@@ -346,8 +346,8 @@ openskills serve --log-level debug
 # Run with wasmtime directly
 wasmtime --dir=. skill.wasm < input.json
 
-# Or via openskills
-openskills run my-skill --input '{"message": "test"}'
+# Or via kungfu
+kungfu run my-skill --input '{"message": "test"}'
 ```
 
 ### Inspect Module

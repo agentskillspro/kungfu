@@ -8,7 +8,7 @@ Script execution works exactly like Claude Code - your Python and Bash scripts r
 
 ```
 ┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
-│   OpenSkills     │────▶│  Python/Bash     │────▶│    stdout        │
+│   KungFu     │────▶│  Python/Bash     │────▶│    stdout        │
 │    Runtime       │     │    Process       │     │   (JSON)         │
 └──────────────────┘     └──────────────────┘     └──────────────────┘
 ```
@@ -48,7 +48,7 @@ Scripts must write JSON to **stdout**.
 |----------|-------------|---------|
 | `SKILL_INPUT` | JSON input arguments | `{"message": "hello"}` |
 | `SKILL_NAME` | Skill name | `my-skill` |
-| `SKILL_PATH` | Absolute skill path | `/home/user/.openskills/skills/my-skill` |
+| `SKILL_PATH` | Absolute skill path | `/home/user/.kungfu/skills/my-skill` |
 
 ## Python Skills
 
@@ -271,7 +271,7 @@ fi
 The runtime automatically detects dependencies:
 
 ```bash
-openskills info my-skill
+kungfu info my-skill
 ```
 
 Output:

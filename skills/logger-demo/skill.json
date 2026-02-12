@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "logger-demo",
-  "description": "Demonstrates OpenSkills host functions for logging, time, and environment variables",
+  "description": "Demonstrates KungFu host functions for logging, time, and environment variables",
   "runtime": {
     "type": "wasm",
     "module": "skill.wasm",

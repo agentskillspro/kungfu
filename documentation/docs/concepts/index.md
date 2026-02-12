@@ -1,6 +1,6 @@
 # Core Concepts
 
-Understanding the fundamental concepts behind OpenSkills.
+Understanding the fundamental concepts behind KungFu.
 
 ## What are Skills?
 
@@ -24,9 +24,9 @@ A **skill** is a reusable, task-specific capability that extends what an LLM can
 | **Portability** | Provider-specific | Works across providers |
 | **Distribution** | Part of application code | Standalone packages |
 
-## The OpenSkills Model
+## The KungFu Model
 
-OpenSkills implements a three-level progressive disclosure model:
+KungFu implements a three-level progressive disclosure model:
 
 ### Level 1: Discovery
 
@@ -95,7 +95,7 @@ Detailed usage documentation...
 
 ### Runtime
 
-The OpenSkills runtime that:
+The KungFu runtime that:
 
 - Discovers and indexes skills
 - Executes scripts or WASM modules
@@ -106,7 +106,7 @@ The OpenSkills runtime that:
 
 A repository of published skills:
 
-- **Public Registry**: Community skills at `openskills/openskills-registry`
+- **Public Registry**: Community skills at `kungfu/kungfu-registry`
 - **Private Registries**: Your organization's internal skills
 
 ## Execution Model

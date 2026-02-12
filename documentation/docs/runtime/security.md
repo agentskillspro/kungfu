@@ -1,6 +1,6 @@
 # Security
 
-OpenSkills provides multiple layers of security for skill execution.
+KungFu provides multiple layers of security for skill execution.
 
 ## Security Model
 
@@ -36,15 +36,15 @@ openssl req -x509 -newkey rsa:4096 \
     -subj "/CN=localhost"
 
 # Start with TLS
-openskills serve --tls-cert cert.pem --tls-key key.pem
+kungfu serve --tls-cert cert.pem --tls-key key.pem
 ```
 
 Configuration:
 
 ```toml
 [tls]
-cert = "/etc/ssl/certs/openskills.pem"
-key = "/etc/ssl/private/openskills.key"
+cert = "/etc/ssl/certs/kungfu.pem"
+key = "/etc/ssl/private/kungfu.key"
 ```
 
 ## Authentication
@@ -54,7 +54,7 @@ key = "/etc/ssl/private/openskills.key"
 Protect endpoints with an API key:
 
 ```bash
-openskills serve --api-key "your-secret-key"
+kungfu serve --api-key "your-secret-key"
 ```
 
 Clients must include the key:
@@ -69,7 +69,7 @@ Configuration:
 [auth]
 api_key = "your-secret-key"
 # Or use environment variable:
-# api_key = "${OPENSKILLS_API_KEY}"
+# api_key = "${KUNGFU_API_KEY}"
 ```
 
 ### Protected Endpoints
@@ -89,7 +89,7 @@ With authentication enabled:
 Prevent abuse with rate limiting:
 
 ```bash
-openskills serve --rate-limit 100 --rate-limit-burst 25
+kungfu serve --rate-limit 100 --rate-limit-burst 25
 ```
 
 Configuration:
@@ -207,15 +207,15 @@ runtime:
 
 ```bash
 # Create restricted user
-sudo useradd -r -s /bin/false openskills
+sudo useradd -r -s /bin/false kungfu
 
 # Create skills directory
-sudo mkdir /var/lib/openskills
-sudo chown openskills:openskills /var/lib/openskills
+sudo mkdir /var/lib/kungfu
+sudo chown kungfu:kungfu /var/lib/kungfu
 
 # Run as restricted user
-sudo -u openskills openskills serve \
-    --skills-dir /var/lib/openskills/skills
+sudo -u kungfu kungfu serve \
+    --skills-dir /var/lib/kungfu/skills
 ```
 
 ## Audit Logging
@@ -223,7 +223,7 @@ sudo -u openskills openskills serve \
 Track all skill executions:
 
 ```bash
-openskills serve --audit-file /var/log/openskills/audit.log
+kungfu serve --audit-file /var/log/kungfu/audit.log
 ```
 
 Log format (JSON):
@@ -243,6 +243,85 @@ Log format (JSON):
 ```
 
 Input and output are hashed (not logged in full) for privacy.
+
+## Security Scanner
+
+KungFu includes a built-in security scanner that analyzes skills for potential threats before and after installation.
+
+### What It Scans
+
+The scanner checks for:
+
+| Category | Description |
+|----------|-------------|
+| `DangerousPattern` | Shell injection, eval usage, dangerous system calls |
+| `HiddenCharacter` | Zero-width chars, homoglyph attacks, right-to-left overrides |
+| `Obfuscation` | Base64-encoded payloads, hex-encoded strings |
+| `Url` | External URLs with reputation checking |
+| `FileAccess` | Reads/writes to sensitive paths |
+| `NetworkAccess` | Outbound connections, socket usage |
+| `Dependency` | Unvetted or known-malicious dependencies |
+| `PromptInjection` | Attempts to manipulate LLM behavior |
+
+### Running Scans
+
+=== "CLI"
+
+    ```bash
+    # Scan a single skill
+    kungfu scan my-skill
+
+    # Scan all installed skills
+    kungfu scan --all
+    ```
+
+=== "Web UI"
+
+    Navigate to Security > Overview and click "Scan" per skill or "Scan All Skills".
+
+=== "API"
+
+    ```bash
+    # Scan a single skill
+    curl -X POST http://localhost:8400/v1/security/scan \
+      -H "Content-Type: application/json" \
+      -d '{"skill_name": "my-skill"}'
+
+    # Scan all skills
+    curl -X POST http://localhost:8400/v1/security/scan-all
+    ```
+
+### Scan Results
+
+Each scan produces a result with:
+
+- **overall_status**: `CLEAN`, `WARNING`, `CRITICAL`, or `ERROR`
+- **issues**: List of findings with severity, category, file, line, and recommendation
+- **urls_found**: URLs discovered in source with reputation assessment
+- **patterns_found**: Matched dangerous patterns with context
+
+### Persistence
+
+Scan results are stored in SQLite at `~/.kungfu/scans.db`. This provides:
+
+- Historical scan data across server restarts
+- Per-skill scan history timeline
+- Aggregate security summary statistics
+
+### Scan-on-Install
+
+When installing packages via the Web UI or API, you can enable automatic scanning:
+
+```json
+{
+  "name": "new-skill",
+  "scan_after_install": true
+}
+```
+
+The scan runs immediately after installation and the result is included in the install response.
+
+---
 
 ## Input Validation
 

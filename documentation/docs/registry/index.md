@@ -1,6 +1,6 @@
 # Registry Overview
 
-The OpenSkills Registry is a system for discovering, sharing, and distributing skills.
+The KungFu Registry is a system for discovering, sharing, and distributing skills.
 
 ## What is a Registry?
 
@@ -14,7 +14,7 @@ A registry is a repository that hosts skill packages. It provides:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                      OpenSkills Runtime                         │
+│                      KungFu Runtime                         │
 │                                                                 │
 │  ┌─────────────────────────────────────────────────────────┐   │
 │  │                    Registry Manager                      │   │
@@ -29,7 +29,7 @@ A registry is a repository that hosts skill packages. It provides:
          │                     │                     │
          ▼                     ▼                     ▼
 ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐
-│ openskills-     │  │  my-org/        │  │  my-private/    │
+│ kungfu-     │  │  my-org/        │  │  my-private/    │
 │ registry        │  │  skills-repo    │  │  internal       │
 │ (public)        │  │  (org)          │  │  (private)      │
 └─────────────────┘  └─────────────────┘  └─────────────────┘
@@ -37,11 +37,11 @@ A registry is a repository that hosts skill packages. It provides:
 
 ## Public Registry
 
-The official public registry at [openskills/openskills-registry](https://github.com/openskills/openskills-registry):
+The official public registry at [kungfu/kungfu-registry](https://github.com/openskills/kungfu-registry):
 
 | Resource | URL |
 |----------|-----|
-| Repository | `github.com/openskills/openskills-registry` |
+| Repository | `github.com/openskills/kungfu-registry` |
 | Index | `raw.githubusercontent.com/.../index.db` |
 | Skills | `raw.githubusercontent.com/.../skills/{name}/` |
 
@@ -51,8 +51,8 @@ The public registry is configured by default:
 
 ```toml
 [[registry]]
-name = "openskills-public"
-url = "https://raw.githubusercontent.com/openskills/openskills-registry/main"
+name = "kungfu-public"
+url = "https://raw.githubusercontent.com/kungfu/kungfu-registry/main"
 priority = 100
 ```
 
@@ -67,32 +67,32 @@ Skills have verification status:
 
 ```bash
 # Search only verified skills
-openskills search "calculator" --verified
+kungfu search "calculator" --verified
 
 # Show verification status
-openskills info calculator
+kungfu info calculator
 ```
 
 ## Quick Commands
 
 ```bash
 # Update local index from all registries
-openskills update
+kungfu update
 
 # Search for skills
-openskills search "pdf"
+kungfu search "pdf"
 
 # Install a skill
-openskills install pdf-processor
+kungfu install pdf-processor
 
 # List installed skills
-openskills list
+kungfu list
 
 # Show skill info
-openskills info pdf-processor
+kungfu info pdf-processor
 
 # Remove a skill
-openskills uninstall pdf-processor
+kungfu uninstall pdf-processor
 ```
 
 ## Learn More

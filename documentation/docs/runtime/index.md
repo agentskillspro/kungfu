@@ -1,6 +1,6 @@
 # Runtime Overview
 
-The OpenSkills Runtime is a single-binary server that discovers, manages, and executes skills.
+The KungFu Runtime is a single-binary server that discovers, manages, and executes skills.
 
 ## Features
 
@@ -15,7 +15,7 @@ The OpenSkills Runtime is a single-binary server that discovers, manages, and ex
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                      OpenSkills Runtime                         │
+│                      KungFu Runtime                         │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐ │
@@ -47,7 +47,7 @@ The OpenSkills Runtime is a single-binary server that discovers, manages, and ex
 
 ```bash
 # Start the server
-openskills serve --skills-dir ./skills --port 8400
+kungfu serve --skills-dir ./skills --port 8400
 
 # List skills
 curl http://localhost:8400/v1/skills
@@ -62,11 +62,11 @@ curl -X POST http://localhost:8400/v1/skills/execute \
 
 | Command | Description |
 |---------|-------------|
-| `openskills serve` | Start the HTTP server |
-| `openskills run <skill>` | Execute a skill directly |
-| `openskills validate <path>` | Validate a skill |
-| `openskills info <skill>` | Show skill details |
-| `openskills doctor` | System health check |
+| `kungfu serve` | Start the HTTP server |
+| `kungfu run <skill>` | Execute a skill directly |
+| `kungfu validate <path>` | Validate a skill |
+| `kungfu info <skill>` | Show skill details |
+| `kungfu doctor` | System health check |
 
 ## Configuration
 
@@ -74,7 +74,7 @@ The runtime is configured via:
 
 1. Command-line flags (highest priority)
 2. Environment variables
-3. Configuration file (`openskills.toml`)
+3. Configuration file (`kungfu.toml`)
 
 See [Configuration](configuration.md) for details.
 
@@ -83,7 +83,7 @@ See [Configuration](configuration.md) for details.
 The runtime discovers skills from:
 
 1. **Local directory** - `--skills-dir ./skills`
-2. **User directory** - `~/.openskills/skills/`
+2. **User directory** - `~/.kungfu/skills/`
 3. **Registry cache** - Downloaded from registries
 
 Skills are indexed on startup and watched for changes.

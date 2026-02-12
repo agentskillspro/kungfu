@@ -38,8 +38,8 @@ my-registry/
 
 ```bash
 # Fork the public registry as a template
-gh repo fork openskills/openskills-registry --clone
-cd openskills-registry
+gh repo fork kungfu/kungfu-registry --clone
+cd kungfu-registry
 ```
 
 Or create from scratch:
@@ -94,7 +94,7 @@ mkdir -p skills/my-internal-skill
 ### Step 5: Build the Index
 
 ```bash
-openskills registry build-index \
+kungfu registry build-index \
     --skills-dir ./skills \
     --output ./index/index.db
 ```
@@ -114,11 +114,11 @@ git push origin main
 ### Add Your Registry
 
 ```bash
-openskills registry add my-private \
+kungfu registry add my-private \
     https://raw.githubusercontent.com/my-org/my-registry/main
 ```
 
-Or in `~/.openskills/config.toml`:
+Or in `~/.kungfu/config.toml`:
 
 ```toml
 [[registry]]
@@ -138,7 +138,7 @@ name = "my-private"
 priority = 150  # Checked before public (priority 100)
 
 [[registry]]
-name = "openskills-public"
+name = "kungfu-public"
 priority = 100
 ```
 
@@ -148,7 +148,7 @@ priority = 100
 
 ```bash
 # Set token
-openskills auth github --token ghp_xxxx
+kungfu auth github --token ghp_xxxx
 # Or: export GITHUB_TOKEN=ghp_xxxx
 ```
 
@@ -166,7 +166,7 @@ auth = "github"
 For custom hosting:
 
 ```bash
-openskills auth api-key --name my-registry --key xxxx
+kungfu auth api-key --name my-registry --key xxxx
 ```
 
 Config:
@@ -212,13 +212,13 @@ jobs:
         with:
           lfs: true
 
-      - name: Install OpenSkills CLI
+      - name: Install KungFu CLI
         run: |
-          curl -sSL https://openskills.dev/install.sh | bash
+          curl -sSL https://kungfu.dev/install.sh | bash
 
       - name: Rebuild index
         run: |
-          openskills registry build-index \
+          kungfu registry build-index \
             --skills-dir ./skills \
             --output ./index/index.db
 
@@ -249,13 +249,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install OpenSkills CLI
-        run: curl -sSL https://openskills.dev/install.sh | bash
+      - name: Install KungFu CLI
+        run: curl -sSL https://kungfu.dev/install.sh | bash
 
       - name: Validate skills
         run: |
           for skill in skills/*/; do
-            openskills validate "$skill"
+            kungfu validate "$skill"
           done
 ```
 
@@ -283,7 +283,7 @@ skills = ["skill-a", "skill-b"]  # Only sync specific skills
 ### Sync Command
 
 ```bash
-openskills registry sync \
+kungfu registry sync \
     --whitelist ./config/whitelist.toml \
     --skills-dir ./skills
 ```
@@ -309,13 +309,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          openskills registry sync \
+          kungfu registry sync \
             --whitelist ./config/whitelist.toml \
             --skills-dir ./skills
 
       - name: Rebuild index
         run: |
-          openskills registry build-index \
+          kungfu registry build-index \
             --skills-dir ./skills \
             --output ./index/index.db
 
@@ -331,13 +331,13 @@ jobs:
 ### Mark Skills Verified
 
 ```bash
-openskills registry verify my-skill --skills-dir ./skills
+kungfu registry verify my-skill --skills-dir ./skills
 ```
 
 ### Mark Unverified
 
 ```bash
-openskills registry verify my-skill --unverify --skills-dir ./skills
+kungfu registry verify my-skill --unverify --skills-dir ./skills
 ```
 
 ### Verification Metadata
@@ -353,7 +353,7 @@ SELECT name, verified, verified_at, verified_by FROM skills;
 For high-availability, you can run a registry server:
 
 ```bash
-openskills registry serve \
+kungfu registry serve \
     --skills-dir ./skills \
     --port 8500 \
     --tls-cert cert.pem \

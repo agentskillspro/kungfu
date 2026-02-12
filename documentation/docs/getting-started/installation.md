@@ -1,52 +1,92 @@
 # Installation
 
-This guide covers installing the OpenSkills runtime on your system.
+This guide covers installing the KungFu runtime on your system.
 
 ## Quick Install
 
 === "Linux/macOS"
 
     ```bash
-    # Download and install
-    curl -sSL https://openskills.dev/install.sh | bash
+    # Clone and install
+    git clone https://github.com/openskills/kungfu
+    cd kungfu
+    ./install.sh
 
     # Verify installation
-    openskills --version
+    kungfu --version
+    ```
+
+    The install script:
+
+    1. Checks prerequisites (Rust toolchain, Node.js)
+    2. Builds the Vue.js Web UI
+    3. Builds the release binary (with embedded UI)
+    4. Installs to `/usr/local/bin/kungfu`
+    5. Creates `~/.kungfu/` with a default config
+
+    **Options:**
+
+    ```bash
+    ./install.sh --help              # Show all options
+    ./install.sh --debug             # Debug build (faster compile)
+    ./install.sh --skip-webui        # Skip Web UI (no embedded UI)
+    ./install.sh --install-dir ~/bin # Custom install location
     ```
 
 === "Windows"
 
     ```powershell
-    # Download from GitHub releases
-    Invoke-WebRequest -Uri "https://github.com/openskills/openskills/releases/latest/download/openskills-windows-x64.zip" -OutFile openskills.zip
-    Expand-Archive openskills.zip -DestinationPath $env:LOCALAPPDATA\openskills
+    # Clone repository
+    git clone https://github.com/openskills/kungfu
+    cd kungfu
 
-    # Add to PATH
-    $env:PATH += ";$env:LOCALAPPDATA\openskills"
+    # Build Web UI
+    cd web-ui
+    npm install
+    npm run build
+    cd ..
+
+    # Build binary
+    cargo build --release
+
+    # Copy to a directory on PATH
+    Copy-Item target\release\kungfu.exe $env:LOCALAPPDATA\kungfu\kungfu.exe
     ```
 
 ## Build from Source
 
-If you prefer to build from source or need the latest development version:
+For manual builds or development:
 
 ### Prerequisites
 
 - [Rust toolchain](https://rustup.rs/) (1.70 or later)
+- [Node.js](https://nodejs.org/) (v18 or later) -- for the Web UI
 - Git
 
 ### Steps
 
 ```bash
 # Clone the repository
-git clone https://github.com/openskills/openskills
-cd openskills/openskills-runtime
+git clone https://github.com/openskills/kungfu
+cd kungfu
+
+# Build the Web UI (embedded into the binary)
+cd web-ui
+npm install
+npm run build
+cd ..
 
 # Build release binary
 cargo build --release
 
-# The binary is at ./target/release/openskills
-./target/release/openskills --version
+# The binary is at ./target/release/kungfu
+./target/release/kungfu --version
 ```
+
+!!! tip "Skipping the Web UI"
+    If you don't need the Web UI, you can skip the `web-ui` build step.
+    The binary will still work for CLI and API usage, but `/ui` won't serve
+    any content.
 
 ### Cross-Compilation
 
@@ -65,13 +105,13 @@ cargo build --release --target aarch64-unknown-linux-gnu
 Run the doctor command to check your installation:
 
 ```bash
-openskills doctor
+kungfu doctor
 ```
 
 Expected output:
 
 ```
-OpenSkills Runtime v0.1.0
+KungFu Runtime v0.1.0
 ─────────────────────────
 ✓ Runtime binary found
 ✓ Skills directory configured
@@ -85,13 +125,13 @@ All checks passed!
 
 The runtime looks for configuration in these locations (in order):
 
-1. `./openskills.toml` (current directory)
-2. `~/.openskills/config.toml` (user home)
-3. `/etc/openskills/config.toml` (system-wide)
+1. `./kungfu.toml` (current directory)
+2. `~/.kungfu/config.toml` (user home)
+3. `/etc/kungfu/config.toml` (system-wide)
 
 ### Basic Configuration
 
-Create `~/.openskills/config.toml`:
+Create `~/.kungfu/config.toml`:
 
 ```toml
 [server]
@@ -105,11 +145,11 @@ timeout_ms = 30000
 
 [skills]
 # Local skills directory
-path = "~/.openskills/skills"
+path = "~/.kungfu/skills"
 
 [[registry]]
-name = "openskills-public"
-url = "https://raw.githubusercontent.com/openskills/openskills-registry/main"
+name = "kungfu-public"
+url = "https://raw.githubusercontent.com/kungfu/kungfu-registry/main"
 priority = 100
 ```
 
@@ -118,7 +158,7 @@ priority = 100
 After installation, the default structure is:
 
 ```
-~/.openskills/
+~/.kungfu/
 ├── config.toml          # Runtime configuration
 ├── skills/              # Installed skills
 │   ├── hello-world/
@@ -126,6 +166,7 @@ After installation, the default structure is:
 │   └── pdf-processor/
 │       ├── SKILL.md
 │       └── skill.wasm
+├── scans.db             # Security scan history (SQLite)
 ├── cache/               # Registry cache
 │   └── index.db
 └── logs/                # Audit logs (optional)
@@ -134,4 +175,4 @@ After installation, the default structure is:
 
 ## Next Steps
 
-Now that you have OpenSkills installed, proceed to the [Quick Start](quickstart.md) guide to run your first skill.
+Now that you have KungFu installed, proceed to the [Quick Start](quickstart.md) guide to run your first skill.

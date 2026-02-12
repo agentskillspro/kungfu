@@ -1,6 +1,6 @@
 # What are Skills?
 
-Skills are the fundamental building blocks of OpenSkills - reusable, portable capabilities that extend what LLMs can do.
+Skills are the fundamental building blocks of KungFu - reusable, portable capabilities that extend what LLMs can do.
 
 ## Anatomy of a Skill
 
@@ -198,9 +198,9 @@ runtime:
 ```
 
 1. **Author** - Create SKILL.md and implementation
-2. **Validate** - Run `openskills validate` to check format
-3. **Publish** - Submit to registry via PR or `openskills publish`
-4. **Install** - Users install with `openskills install`
+2. **Validate** - Run `kungfu validate` to check format
+3. **Publish** - Submit to registry via PR or `kungfu publish`
+4. **Install** - Users install with `kungfu install`
 5. **Discover** - Runtime indexes skill in catalog
 6. **Execute** - LLM triggers skill, runtime executes
 7. **Result** - Output returned to LLM

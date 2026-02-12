@@ -1,11 +1,11 @@
 # CLI Reference
 
-Complete reference for the `openskills` command-line interface.
+Complete reference for the `kungfu` command-line interface.
 
 ## Global Options
 
 ```bash
-openskills [OPTIONS] <COMMAND>
+kungfu [OPTIONS] <COMMAND>
 
 Options:
   -v, --verbose          Increase output verbosity
@@ -23,7 +23,7 @@ Options:
 Start the HTTP server.
 
 ```bash
-openskills serve [OPTIONS]
+kungfu serve [OPTIONS]
 
 Options:
   --host <HOST>              Bind address [default: 127.0.0.1]
@@ -49,17 +49,17 @@ Options:
 
 ```bash
 # Basic server
-openskills serve
+kungfu serve
 
 # Production setup
-openskills serve \
+kungfu serve \
   --host 0.0.0.0 \
   --port 443 \
   --tls-cert cert.pem \
   --tls-key key.pem \
   --api-key "$API_KEY" \
   --rate-limit 100 \
-  --audit-file /var/log/openskills/audit.log
+  --audit-file /var/log/kungfu/audit.log
 ```
 
 ### run
@@ -67,7 +67,7 @@ openskills serve \
 Execute a skill directly without starting a server.
 
 ```bash
-openskills run <SKILL> [OPTIONS]
+kungfu run <SKILL> [OPTIONS]
 
 Arguments:
   <SKILL>                    Skill name or path
@@ -84,16 +84,16 @@ Options:
 
 ```bash
 # Run with inline JSON
-openskills run calculator --input '{"expression": "2 + 2"}'
+kungfu run calculator --input '{"expression": "2 + 2"}'
 
 # Run with input file
-openskills run pdf-processor --input-file request.json
+kungfu run pdf-processor --input-file request.json
 
 # Pipe input
-echo '{"text": "hello"}' | openskills run text-analyzer
+echo '{"text": "hello"}' | kungfu run text-analyzer
 
 # Pretty output
-openskills run my-skill --input '{}' --output pretty
+kungfu run my-skill --input '{}' --output pretty
 ```
 
 ### validate
@@ -101,7 +101,7 @@ openskills run my-skill --input '{}' --output pretty
 Validate a skill package.
 
 ```bash
-openskills validate <PATH>
+kungfu validate <PATH>
 
 Arguments:
   <PATH>                     Path to skill directory
@@ -111,11 +111,11 @@ Arguments:
 
 ```bash
 # Validate single skill
-openskills validate ./my-skill
+kungfu validate ./my-skill
 
 # Validate all skills in directory
 for skill in skills/*/; do
-  openskills validate "$skill"
+  kungfu validate "$skill"
 done
 ```
 
@@ -138,7 +138,7 @@ Skill is valid!
 Show skill information.
 
 ```bash
-openskills info <SKILL> [OPTIONS]
+kungfu info <SKILL> [OPTIONS]
 
 Arguments:
   <SKILL>                    Skill name
@@ -153,10 +153,10 @@ Options:
 
 ```bash
 # Basic info
-openskills info calculator
+kungfu info calculator
 
 # Show documentation
-openskills info calculator --content
+kungfu info calculator --content
 ```
 
 ### doctor
@@ -164,13 +164,13 @@ openskills info calculator --content
 Check system health.
 
 ```bash
-openskills doctor
+kungfu doctor
 ```
 
 **Output:**
 
 ```
-OpenSkills Runtime v0.1.0
+KungFu Runtime v0.1.0
 ─────────────────────────
 ✓ Runtime binary found
 ✓ Skills directory configured
@@ -188,7 +188,7 @@ All checks passed!
 Update local index from registries.
 
 ```bash
-openskills update [OPTIONS]
+kungfu update [OPTIONS]
 
 Options:
   --registry <NAME>          Update specific registry only
@@ -199,7 +199,7 @@ Options:
 Search for skills.
 
 ```bash
-openskills search <QUERY> [OPTIONS]
+kungfu search <QUERY> [OPTIONS]
 
 Arguments:
   <QUERY>                    Search query
@@ -213,9 +213,9 @@ Options:
 **Examples:**
 
 ```bash
-openskills search "pdf processing"
-openskills search calculator --verified
-openskills search "internal" --registry my-private
+kungfu search "pdf processing"
+kungfu search calculator --verified
+kungfu search "internal" --registry my-private
 ```
 
 ### install
@@ -223,7 +223,7 @@ openskills search "internal" --registry my-private
 Install a skill from registry.
 
 ```bash
-openskills install <SKILL> [OPTIONS]
+kungfu install <SKILL> [OPTIONS]
 
 Arguments:
   <SKILL>                    Skill name (optionally with @version)
@@ -237,9 +237,9 @@ Options:
 **Examples:**
 
 ```bash
-openskills install calculator
-openskills install calculator@1.2.0
-openskills install internal-skill --registry my-private
+kungfu install calculator
+kungfu install calculator@1.2.0
+kungfu install internal-skill --registry my-private
 ```
 
 ### list
@@ -247,7 +247,7 @@ openskills install internal-skill --registry my-private
 List installed skills.
 
 ```bash
-openskills list [OPTIONS]
+kungfu list [OPTIONS]
 
 Options:
   --local                    Show local skills only
@@ -260,7 +260,7 @@ Options:
 Remove an installed skill.
 
 ```bash
-openskills uninstall <SKILL> [OPTIONS]
+kungfu uninstall <SKILL> [OPTIONS]
 
 Arguments:
   <SKILL>                    Skill name
@@ -274,7 +274,7 @@ Options:
 Update installed skills.
 
 ```bash
-openskills upgrade [SKILL] [OPTIONS]
+kungfu upgrade [SKILL] [OPTIONS]
 
 Arguments:
   [SKILL]                    Specific skill to upgrade (or all)
@@ -290,7 +290,7 @@ Options:
 List configured registries.
 
 ```bash
-openskills registry list
+kungfu registry list
 ```
 
 ### registry add
@@ -298,7 +298,7 @@ openskills registry list
 Add a new registry.
 
 ```bash
-openskills registry add <NAME> <URL> [OPTIONS]
+kungfu registry add <NAME> <URL> [OPTIONS]
 
 Arguments:
   <NAME>                     Registry identifier
@@ -314,7 +314,7 @@ Options:
 Remove a registry.
 
 ```bash
-openskills registry remove <NAME>
+kungfu registry remove <NAME>
 
 Arguments:
   <NAME>                     Registry identifier
@@ -325,7 +325,7 @@ Arguments:
 Show registry sync status.
 
 ```bash
-openskills registry status
+kungfu registry status
 ```
 
 ### registry build-index
@@ -333,7 +333,7 @@ openskills registry status
 Build index from skills directory (for maintainers).
 
 ```bash
-openskills registry build-index [OPTIONS]
+kungfu registry build-index [OPTIONS]
 
 Options:
   --skills-dir <PATH>        Skills directory [default: ./skills]
@@ -345,7 +345,7 @@ Options:
 Mark skill verification status (for maintainers).
 
 ```bash
-openskills registry verify <SKILL> [OPTIONS]
+kungfu registry verify <SKILL> [OPTIONS]
 
 Arguments:
   <SKILL>                    Skill name
@@ -360,7 +360,7 @@ Options:
 Sync from whitelisted sources (for maintainers).
 
 ```bash
-openskills registry sync [OPTIONS]
+kungfu registry sync [OPTIONS]
 
 Options:
   --whitelist <PATH>         Whitelist config file
@@ -374,7 +374,7 @@ Options:
 Configure GitHub authentication.
 
 ```bash
-openskills auth github --token <TOKEN>
+kungfu auth github --token <TOKEN>
 ```
 
 ### auth api-key
@@ -382,7 +382,7 @@ openskills auth github --token <TOKEN>
 Configure API key for a registry.
 
 ```bash
-openskills auth api-key --name <REGISTRY> --key <KEY>
+kungfu auth api-key --name <REGISTRY> --key <KEY>
 ```
 
 ### auth status
@@ -390,7 +390,7 @@ openskills auth api-key --name <REGISTRY> --key <KEY>
 Show authentication status.
 
 ```bash
-openskills auth status
+kungfu auth status
 ```
 
 ## Cache Management
@@ -400,7 +400,7 @@ openskills auth status
 Show cache information.
 
 ```bash
-openskills cache status
+kungfu cache status
 ```
 
 ### cache clear
@@ -408,7 +408,7 @@ openskills cache status
 Clear cached data.
 
 ```bash
-openskills cache clear [OPTIONS]
+kungfu cache clear [OPTIONS]
 
 Options:
   --index                    Clear index only

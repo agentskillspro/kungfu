@@ -1,78 +1,382 @@
-# OpenSkills SDK Wrapper
+# KungFu
 
-OpenSkills is an experimental SDK layer that brings the Claude Skills paradigm to any provider that exposes an OpenAI-compatible API surface. The goal is to make "skills" a first-class primitive across open-source, self-hosted, and hosted models by defining a consistent contract, orchestration guide, and local Skills Service that enriches requests before they reach the model. We mirror Claude's filesystem-based Skills architecture—metadata in YAML frontmatter, instruction bodies in `SKILL.md`, and optional resources/scripts that load on demand—so models running through the OpenAI SDK can benefit from the same progressive disclosure mechanics Anthropic documents in their Agent Skills guides.
+**Agent Skills, Secured.**
 
-## Background
-Claude Skills introduce a declarative way to extend a conversational model with task-specific tools. A skill bundles:
+*Create. Scan. Publish. Trust.*
 
-- **Context contract** – What structured arguments a skill expects.
-- **Execution target** – How and where the skill runs (HTTP service, function, workflow controller, etc.).
-- **Result schema** – Normalized output that the model can inspect and pass back to the user.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![100% Agent Skills Spec Compatible](https://img.shields.io/badge/Agent%20Skills-100%25%20Compatible-green)](docs/agent-skills-spec/README.md)
 
-This repository explores how to replicate those semantics for OpenAI SDKs (official `openai` package, community SDKs, and OpenAI-compatible gateways such as vLLM, llamafile, Ollama, etc.).
+---
 
-## Repository layout
+## Why KungFu?
+
+The Agent Skills ecosystem has a critical security gap. Skills can contain:
+- Prompt injection payloads hidden in SKILL.md
+- Malicious URLs that exfiltrate data
+- Scripts that download/execute external code
+- Supply chain attacks via dependencies
+
+**KungFu fills this gap with security-first skill management.**
 
 ```
-README.md                – quickstart and concept summary
-/local-skills-service    – runnable local runtime + CLI ✅
-/docs                    – detailed guides and design notes ✅
-/python-openskills       – Python wrapper around the OpenAI SDK ✅
-/anthropic-openskills    – Python wrapper for Anthropic SDK 🚧
-/skills                  – sample skills for smoke testing ✅
-/npm-openskills          – Node/TypeScript wrapper ⏳
+CREATE  ──►  SCAN  ──►  PUBLISH  ──►  DISCOVER  ──►  RATE
+   │           │                                       │
+   │      SECURITY                                     │
+   └────────────── ITERATE BASED ON FEEDBACK ◄────────┘
 ```
 
-## Design goals
+---
 
-1. **Claude-compatible first** – All skills must work perfectly in Claude API, Claude Code, and Claude.ai without modification. WASM enhancements are optional for the OpenSkills runtime.
-2. **Provider-agnostic** – Skills work for OpenAI, Azure OpenAI, and any OSS OpenAI-compatible runtime through the local service adapter.
-3. **Deterministic contracts** – Skill discovery, invocation, and validation behave the same no matter which SDK issues the request.
-4. **Progressive disclosure** – YAML frontmatter (name + description) loads as metadata; `SKILL.md` bodies and auxiliary files load only when the model triggers a skill; scripts run from disk with outputs fed back to the model.
-5. **Composable orchestration** – Skills can fan-out to subprocesses, HTTP services, or other skills without changing the core wrapper.
-6. **Local-first** – Developers can host the Skills Service locally to debug tooling flows before deploying.
-7. **Safety aware** – Built-in policy hooks allow filtering which skills a model can auto-trigger and tracing every invocation.
+## Quick Start
 
-## How it works
+```bash
+# Create a new skill
+kungfu new my-skill
 
-1. **Skill catalog** – Describe skills as filesystem packages with `SKILL.md` frontmatter (name + description) plus markdown, scripts, and resources. We provide tooling to translate those into JSON/YAML manifests that match Claude's schema and can be consumed by the wrapper and service.
-2. **OpenAI SDK wrapper** – Intercepts `client.responses.create` / `chat.completions.create` calls and injects available skills via `functions` / `tool_calls` metadata, translating the skill metadata (level 1) into OpenAI tool definitions. When the model selects a skill, the wrapper streams the correct files/scripts (levels 2 and 3) via the Local Skills Service rather than stuffing everything into the prompt. Tool calls can declare `action: "read"` to stream `SKILL.md`, `action: "execute_script"` to run arbitrary helpers, or omit `action` to invoke the manifest command.
-3. **Local Skills Service** – REST/gRPC daemon that presents a Claude-like VM interface. It exposes the skill metadata catalog, reads instruction files on demand, runs bundled scripts, and surfaces outputs/logs to the wrapper.
-4. **Result reconciliation** – The wrapper returns the skill output back to the model response, preserving provenance fields and aligning with the plan/validate/execute patterns recommended in Anthropic's best-practice guides.
+# Scan for security issues
+kungfu scan my-skill
+kungfu scan my-skill --deep  # LLM-powered analysis
 
-## Quickstart
+# Validate against spec
+kungfu validate my-skill
 
-1. Define your skills as filesystem bundles (see `skills/demo-echo` for a starter).
-2. Run the Local Skills Service: `python -m skills_service.cli --skills-dir ./skills` (see `local-skills-service/README.md`).
-3. Wrap your OpenAI client with the provided helper (see `docs/openai-wrapper.md`).
-4. Call `client.responses.create` or `client.chat.completions.create` as usual. The wrapper handles discovery, invocation, schema validation, and retries.
+# Test locally
+kungfu test my-skill --input '{"message": "hello"}'
+
+# Publish to registry
+kungfu publish my-skill --repo owner/repo
+
+# Install from registry
+kungfu install pdf-processor --scan
+```
+
+---
+
+## Security Scanning
+
+KungFu provides multi-layer security scanning to detect vulnerabilities before they reach production.
+
+### Static Analysis
+
+```bash
+kungfu scan my-skill
+```
+
+Detects:
+- **URLs**: All external URLs in SKILL.md and scripts
+- **Dangerous Patterns**: `eval()`, `exec()`, `subprocess`, `os.system()`
+- **Hidden Characters**: Unicode tricks, zero-width chars
+- **Obfuscated Code**: Base64, hex encoding
+- **External Fetches**: `curl`, `wget`, `requests.get()`, `fetch()`
+
+### LLM-Powered Deep Scan
+
+```bash
+kungfu scan my-skill --deep
+```
+
+Uses AI to analyze:
+- **Semantic Match**: Does the code do what the description says?
+- **Prompt Injection**: Hidden instructions in markdown
+- **Behavior Analysis**: Could this skill exfiltrate data?
+
+### Example Output
+
+```
+$ kungfu scan pdf-processor
+
+Scanning skill for security issues...
+
+Scan Results: pdf-processor
+   Status: WARNING
+
+   Issues:
+   - [WARNING] Dangerous pattern at scripts/main.py:45
+     subprocess.run with variable input
+     Recommendation: Validate and sanitize input before passing to subprocess
+
+   URLs Found:
+   - https://api.pdf.co/v1/... (known API)
+
+   Summary: 1 issues found: 0 critical, 1 warnings, 0 info
+```
+
+### Scan on Install
+
+```bash
+kungfu install pdf-processor --scan        # Warn on issues
+kungfu install pdf-processor --scan-strict # Fail on critical issues
+```
+
+---
+
+## Authoring Tools
+
+### Create a New Skill
+
+```bash
+kungfu new my-skill
+kungfu new my-skill --template skill  # Agent Skills format
+```
+
+Creates a properly structured skill directory:
+```
+my-skill/
+├── SKILL.md           # YAML frontmatter + documentation
+└── scripts/
+    └── main.py        # Execution script
+```
+
+### Validate Against Spec
+
+```bash
+kungfu validate my-skill
+```
+
+Checks:
+- SKILL.md format and required fields
+- YAML frontmatter syntax
+- Field constraints (lengths, formats)
+- Directory structure
+
+### Test Locally
+
+```bash
+kungfu test my-skill --input '{"message": "hello"}'
+kungfu test my-skill --interactive   # Interactive mode
+kungfu test my-skill --show-skill    # Show what agent sees
+```
+
+### Publish to Registry
+
+```bash
+# Push to your own repo
+kungfu publish my-skill --repo owner/repo
+
+# Submit PR to public registry
+kungfu publish my-skill --pr
+
+# Dry run (show what would happen)
+kungfu publish my-skill --dry-run
+```
+
+Publishing automatically:
+1. Validates the skill
+2. Runs security scan
+3. Pushes to GitHub
+
+---
+
+## Quality Signals
+
+### Rate a Skill
+
+```bash
+kungfu rate pdf-processor --stars 4 -m "Works great for invoices"
+```
+
+### View Skill Details
+
+```bash
+kungfu show pdf-processor
+kungfu show pdf-processor --full  # Include SKILL.md content
+```
+
+---
+
+## Enterprise Features
+
+### Audit Logging
+
+Track all security-relevant operations:
+
+```bash
+kungfu audit                    # View recent entries
+kungfu audit --limit 50         # More entries
+kungfu audit --skill my-skill   # Filter by skill
+kungfu audit --json             # Export as JSON
+```
+
+Logged events:
+- Installs and uninstalls
+- Security scans (with results)
+- Publish operations
+- Authentication changes
+
+### Private Registries
+
+```bash
+# Add a private registry (any GitHub repo)
+kungfu registry add company https://github.com/acme/skills
+
+# Install with GitHub auth
+GITHUB_TOKEN=xxx kungfu install secret-tool --registry company
+
+# Configure auth
+kungfu auth github --token ghp_xxx
+```
+
+---
+
+## Runtime Features
+
+KungFu also includes a full skill execution runtime with two modes:
+
+| Mode | Use Case | Security |
+|------|----------|----------|
+| **Script** | Local dev, trusted skills | Scripts run directly |
+| **WASM** | Production, untrusted skills | Fully sandboxed |
+
+### Start the Server
+
+```bash
+kungfu serve --skills-dir ./skills --port 8400
+
+# With security features
+kungfu serve --tls-cert cert.pem --tls-key key.pem --api-key secret
+```
+
+### Interactive TUI
+
+```bash
+kungfu tui --mock           # Demo mode (no API key needed)
+kungfu tui --skills-dir ./skills  # With real LLM
+```
+
+---
+
+## Package Manager
+
+### Install Skills
+
+```bash
+kungfu update                          # Sync registry index
+kungfu search calculator               # Find skills
+kungfu install calculator              # Install
+kungfu install calculator --scan       # Install with security scan
+kungfu list                            # List installed
+kungfu uninstall calculator            # Remove
+```
+
+### GitHub Tap (Homebrew-style)
+
+```bash
+kungfu registry add --github myorg/skills
+kungfu install myorg/skills:my-skill
+```
+
+---
+
+## Skill Format
+
+Skills are directories containing a `SKILL.md` file with YAML frontmatter:
+
+```yaml
+---
+name: my-skill
+description: What this skill does. Use when you need to...
+author: Your Name
+version: 1.0.0
+tags:
+  - utility
+---
+
+# My Skill
+
+Instructions for the agent...
+```
+
+See [Skill Format Reference](docs/skill-format.md) for full specification.
+
+---
+
+## API Reference
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/v1/skills` | GET | List available skills |
+| `/v1/skills/execute` | POST | Execute a skill |
+| `/v1/skills/content` | GET | Get skill content |
+| `/health` | GET | Health check |
+
+See [API Reference](docs/api-reference.md) for details.
+
+---
+
+## CLI Reference
+
+### Core Commands
+
+| Command | Description |
+|---------|-------------|
+| `kungfu new <name>` | Create a new skill |
+| `kungfu scan <path>` | Security scan |
+| `kungfu validate <path>` | Validate against spec |
+| `kungfu test <path>` | Test locally |
+| `kungfu publish <path>` | Publish to registry |
+
+### Package Management
+
+| Command | Description |
+|---------|-------------|
+| `kungfu install <skill>` | Install a skill |
+| `kungfu uninstall <skill>` | Remove a skill |
+| `kungfu update` | Sync registry index |
+| `kungfu search <query>` | Search for skills |
+| `kungfu list` | List installed skills |
+
+### Quality & Enterprise
+
+| Command | Description |
+|---------|-------------|
+| `kungfu rate <skill>` | Rate a skill (1-5 stars) |
+| `kungfu show <skill>` | View skill details |
+| `kungfu audit` | View audit log |
+
+### Runtime
+
+| Command | Description |
+|---------|-------------|
+| `kungfu serve` | Start the server |
+| `kungfu run <skill>` | Execute a skill directly |
+| `kungfu tui` | Launch interactive TUI |
+| `kungfu doctor` | Check system health |
+
+---
 
 ## Documentation
 
-- `docs/skills-concepts.md` – Claude skill constructs mapped to OpenAI terminology.
-- `docs/openai-wrapper.md` – Wrapper API, lifecycle hooks, and integration examples.
-- `docs/anthropic-wrapper.md` – Anthropic SDK integration architecture and API design.
-- `docs/anthropic-wrapper-roadmap.md` – Implementation plan for Anthropic SDK wrapper.
-- `docs/local-service.md` – Local Skills Service contract, endpoints, deployment notes.
-- `docs/roadmap.md` – Milestones and open questions.
-- `docs/skill-authoring.md` – Summary of Claude's authoring best practices and how to keep OpenSkills packages compatible.
-- `docs/wasm-runtime-architecture.md` – Complete WASM sandbox runtime design with Rust binary, local/remote modes, and mobile support.
-- `docs/skills-as-knowledge-assets.md` – Business models for monetizing process and workflow knowledge via skills marketplace.
-- `docs/compatibility-checklist.md` – Requirements every provider wrapper must meet before we claim “drop-in” support.
+### Agent Skills Spec Compliance
 
-## Packages
+- [Spec Compliance Overview](docs/agent-skills-spec/README.md) - 100% compatibility
+- [Skill Format Reference](docs/agent-skills-spec/skill-format.md) - SKILL.md with spec annotations
+- [Directory Structure](docs/agent-skills-spec/directory-structure.md) - File layout
+- [Script Execution](docs/agent-skills-spec/script-execution.md) - SKILL_INPUT and runtime
+- [Validation Rules](docs/agent-skills-spec/validation-rules.md) - Field constraints
+- [KungFu Extensions](docs/agent-skills-spec/kungfu-extensions.md) - Features beyond spec
+- [API Comparison](docs/agent-skills-spec/api-comparison.md) - Claude API vs KungFu
 
-- `local-skills-service/` – Python CLI that exposes the filesystem-based runtime locally.
-- `python-openskills/` – Python wrapper around the OpenAI SDK (install: `pip install openskills`).
-- *(in progress)* `anthropic-openskills/` – Python wrapper for the official Anthropic SDK (install: `pip install anthropic-openskills`).
-- *(planned)* `npm-openskills/` – Node/TypeScript wrapper (install: `npm install @openskills/client`).
+### General Documentation
 
-## Status
+- [Overview](docs/overview.md) - Architecture and concepts
+- [Skill Format](docs/skill-format.md) - SKILL.md structure and fields
+- [Script Execution](docs/script-execution.md) - Python and Bash skills
+- [WASM Execution](docs/wasm-execution.md) - Sandboxed WebAssembly skills
+- [API Reference](docs/api-reference.md) - REST API endpoints
+- [Security](docs/security.md) - Security model and best practices
+- [Registry Specification](docs/registry.md) - Creating and hosting registries
 
-- ✅ **Phase 1 Complete**: Local runtime + CLI (`local-skills-service`) that serves skill metadata, streams files, and executes scripts.
-- ✅ **Phase 1 Complete**: Python wrapper (`python-openskills`) that injects skills into OpenAI chat completions and routes tool calls through the runtime.
-- 🚧 **Phase A (In Progress)**: Anthropic SDK wrapper (`anthropic-openskills`) that extends the official Anthropic SDK to support OpenSkills. See [`docs/anthropic-wrapper.md`](./docs/anthropic-wrapper.md) for architecture and [`docs/anthropic-wrapper-roadmap.md`](./docs/anthropic-wrapper-roadmap.md) for implementation plan.
-- 🚧 **Phase 3 (Next)**: WASM Sandbox Runtime (Rust Binary) with secure skill execution, local and remote modes, and full Claude Skills compatibility. See [`docs/wasm-runtime-architecture.md`](./docs/wasm-runtime-architecture.md) for the complete design.
-- 🚧 **Coming up**: Node/TypeScript wrapper, Responses API / streaming coverage, and richer policy controls (see [`docs/roadmap.md`](./docs/roadmap.md)).
+---
 
-Contributions are welcome—grab any open milestone in the roadmap or propose new ones that help us reach provider-agnostic Claude-style skills.
+## Building from Source
+
+```bash
+cargo build --release
+```
+
+---
+
+## License
+
+MIT

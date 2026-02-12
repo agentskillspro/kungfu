@@ -15,7 +15,7 @@ A lightweight Python runtime that emulates Claude's filesystem-based Skills envi
 
 ```
 local-skills-service/
-├── pyproject.toml               # CLI entry point (openskills-service)
+├── pyproject.toml               # CLI entry point (kungfu-service)
 ├── skills_service/              # Runtime code
 │   ├── cli.py                   # Argument parsing + server bootstrap
 │   ├── executor.py              # Subprocess helper
@@ -33,7 +33,7 @@ A demo skill lives at `../skills/demo-echo` for quick smoke tests.
 ```bash
 cd local-skills-service
 python -m skills_service.cli --skills-dir ../skills --port 8400
-# or, after installing with pip, run: openskills-service --skills-dir ../skills
+# or, after installing with pip, run: kungfu-service --skills-dir ../skills
 ```
 
 Environment variables and CLI flags are kept minimal by design—pass a different `--skills-dir` to point at your own catalog.

@@ -4,10 +4,10 @@ Reference for host functions available to WASM skills.
 
 ## Overview
 
-WASM skills can import functions from the `openskills` module. These functions provide controlled access to system capabilities.
+WASM skills can import functions from the `kungfu` module. These functions provide controlled access to system capabilities.
 
 ```wat
-(import "openskills" "log_info" (func $log_info (param i32 i32)))
+(import "kungfu" "log_info" (func $log_info (param i32 i32)))
 ```
 
 ## Function Categories
@@ -63,8 +63,8 @@ void log_debug(i32 ptr, i32 len);
 ### Example (Rust)
 
 ```rust
-mod openskills {
-    #[link(wasm_import_module = "openskills")]
+mod kungfu {
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn log_info(ptr: i32, len: i32);
         pub fn log_warn(ptr: i32, len: i32);
@@ -75,7 +75,7 @@ mod openskills {
 
 fn log(message: &str) {
     unsafe {
-        openskills::log_info(
+        kungfu::log_info(
             message.as_ptr() as i32,
             message.len() as i32
         );
@@ -104,15 +104,15 @@ i64 time_now();
 ### Example (Rust)
 
 ```rust
-mod openskills {
-    #[link(wasm_import_module = "openskills")]
+mod kungfu {
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn time_now() -> i64;
     }
 }
 
 fn get_timestamp() -> i64 {
-    unsafe { openskills::time_now() }
+    unsafe { kungfu::time_now() }
 }
 ```
 
@@ -152,8 +152,8 @@ i32 env_get(
 ### Example (Rust)
 
 ```rust
-mod openskills {
-    #[link(wasm_import_module = "openskills")]
+mod kungfu {
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn env_get(
             key_ptr: i32, key_len: i32,
@@ -166,7 +166,7 @@ fn get_env(name: &str) -> Option<String> {
     let mut buffer = vec![0u8; 1024];
 
     let result = unsafe {
-        openskills::env_get(
+        kungfu::env_get(
             name.as_ptr() as i32,
             name.len() as i32,
             buffer.as_mut_ptr() as i32,
@@ -297,8 +297,8 @@ i32 http_response_error(i32 out_ptr, i32 out_cap);
 ### Example (Rust)
 
 ```rust
-mod openskills {
-    #[link(wasm_import_module = "openskills")]
+mod kungfu {
+    #[link(wasm_import_module = "kungfu")]
     extern "C" {
         pub fn http_get(url_ptr: i32, url_len: i32) -> i32;
         pub fn http_post(
@@ -314,14 +314,14 @@ mod openskills {
 
 fn fetch(url: &str) -> Result<String, String> {
     let result = unsafe {
-        openskills::http_get(url.as_ptr() as i32, url.len() as i32)
+        kungfu::http_get(url.as_ptr() as i32, url.len() as i32)
     };
 
     if result != 0 {
         // Get error message
         let mut error_buf = vec![0u8; 1024];
         let error_len = unsafe {
-            openskills::http_response_error(
+            kungfu::http_response_error(
                 error_buf.as_mut_ptr() as i32,
                 error_buf.len() as i32
             )
@@ -335,11 +335,11 @@ fn fetch(url: &str) -> Result<String, String> {
     }
 
     // Get response body
-    let len = unsafe { openskills::http_response_len() } as usize;
+    let len = unsafe { kungfu::http_response_len() } as usize;
     let mut buffer = vec![0u8; len];
 
     unsafe {
-        openskills::http_response_body(
+        kungfu::http_response_body(
             buffer.as_mut_ptr() as i32,
             buffer.len() as i32
         );
@@ -352,7 +352,7 @@ fn post_json(url: &str, body: &str) -> Result<String, String> {
     let content_type = "application/json";
 
     let result = unsafe {
-        openskills::http_post(
+        kungfu::http_post(
             url.as_ptr() as i32, url.len() as i32,
             body.as_ptr() as i32, body.len() as i32,
             content_type.as_ptr() as i32, content_type.len() as i32
@@ -440,7 +440,7 @@ fn safe_env_get(name: &str) -> Result<String, &'static str> {
     let mut buffer = vec![0u8; 4096];
 
     let result = unsafe {
-        openskills::env_get(
+        kungfu::env_get(
             name.as_ptr() as i32,
             name.len() as i32,
             buffer.as_mut_ptr() as i32,

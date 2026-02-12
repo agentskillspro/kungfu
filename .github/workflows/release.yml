@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-action@stable
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
@@ -54,7 +54,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            openskills-runtime/target
+            target
           key: ${{ runner.os }}-${{ matrix.target }}-release-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-release-
@@ -62,33 +62,31 @@ jobs:
       - name: Build (native)
         if: ${{ !matrix.cross }}
         run: cargo build --release --target ${{ matrix.target }}
-        working-directory: openskills-runtime
 
       - name: Build (cross)
         if: matrix.cross
         run: cross build --release --target ${{ matrix.target }}
-        working-directory: openskills-runtime
 
       - name: Package (Unix)
         if: matrix.os != 'windows-latest'
         run: |
-          cd openskills-runtime/target/${{ matrix.target }}/release
-          tar -czvf openskills-${{ github.ref_name }}-${{ matrix.target }}.tar.gz openskills
-          mv openskills-${{ github.ref_name }}-${{ matrix.target }}.tar.gz ../../../../
+          cd target/${{ matrix.target }}/release
+          tar -czvf kungfu-${{ github.ref_name }}-${{ matrix.target }}.tar.gz kungfu
+          mv kungfu-${{ github.ref_name }}-${{ matrix.target }}.tar.gz ../../../
 
       - name: Package (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          cd openskills-runtime/target/${{ matrix.target }}/release
-          Compress-Archive -Path openskills.exe -DestinationPath openskills-${{ github.ref_name }}-${{ matrix.target }}.zip
-          Move-Item openskills-${{ github.ref_name }}-${{ matrix.target }}.zip ../../../../
+          cd target/${{ matrix.target }}/release
+          Compress-Archive -Path kungfu.exe -DestinationPath kungfu-${{ github.ref_name }}-${{ matrix.target }}.zip
+          Move-Item kungfu-${{ github.ref_name }}-${{ matrix.target }}.zip ../../../
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: openskills-${{ matrix.target }}
-          path: openskills-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive }}
+          name: kungfu-${{ matrix.target }}
+          path: kungfu-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive }}
 
   release:
     name: Create Release
@@ -106,15 +104,15 @@ jobs:
         run: |
           cd artifacts
           find . -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec mv {} . \;
-          sha256sum openskills-* > SHA256SUMS.txt
+          sha256sum kungfu-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            artifacts/openskills-*.tar.gz
-            artifacts/openskills-*.zip
+            artifacts/kungfu-*.tar.gz
+            artifacts/kungfu-*.zip
             artifacts/SHA256SUMS.txt
           generate_release_notes: true
           draft: false

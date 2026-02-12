@@ -1,0 +1,77 @@
+# KungFu Runtime systemd Service
+#
+# Installation:
+#   1. Copy binary: sudo cp target/release/kungfu /usr/local/bin/
+#   2. Copy service: sudo cp kungfu.service /etc/systemd/system/
+#   3. Create user: sudo useradd -r -s /bin/false kungfu
+#   4. Create dirs: sudo mkdir -p /var/lib/kungfu/skills /var/log/kungfu
+#   5. Set ownership: sudo chown -R kungfu:kungfu /var/lib/kungfu /var/log/kungfu
+#   6. Enable: sudo systemctl enable kungfu
+#   7. Start: sudo systemctl start kungfu
+#
+# Configuration:
+#   Edit /etc/kungfu/kungfu.toml or use environment variables
+#
+# Logs:
+#   journalctl -u kungfu -f
+
+[Unit]
+Description=KungFu WASM Runtime
+Documentation=https://github.com/kungfu-skills/kungfu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kungfu
+Group=kungfu
+
+# Binary location
+ExecStart=/usr/local/bin/kungfu serve \
+    --host 0.0.0.0 \
+    --port 8400 \
+    --skills-dir /var/lib/kungfu/skills \
+    --audit-file /var/log/kungfu/audit.jsonl
+
+# Restart policy
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+# Security hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no  # Required for WASM JIT
+
+# Read-write paths
+ReadWritePaths=/var/lib/kungfu /var/log/kungfu
+
+# Environment file (optional)
+EnvironmentFile=-/etc/kungfu/environment
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+
+# Working directory
+WorkingDirectory=/var/lib/kungfu
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kungfu
+
+[Install]
+WantedBy=multi-user.target
