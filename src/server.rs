@@ -428,6 +428,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     } else if has_embedded_ui() {
         // Serve embedded UI assets at /ui
         app = app.route("/ui", axum::routing::get(serve_embedded_ui))
+            .route("/ui/", axum::routing::get(serve_embedded_ui))
             .route("/ui/*path", axum::routing::get(serve_embedded_ui));
 
         info!("Web UI enabled at /ui (embedded)");
@@ -1911,19 +1912,16 @@ async fn search_packages(
     State(state): State<Arc<AppState>>,
     Query(query): Query<SearchQuery>,
 ) -> std::result::Result<Json<SearchPackagesResponse>, (StatusCode, Json<serde_json::Value>)> {
-    let pkgmgr_guard = state.pkgmgr.read();
-    let pkgmgr = pkgmgr_guard.as_ref().ok_or_else(|| {
+    // Create a fresh PackageManager for async search
+    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": "Package manager not initialized" })),
+            Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
         )
     })?;
 
-    let results = if query.verified_only.unwrap_or(false) {
-        pkgmgr.search_verified(&query.q)
-    } else {
-        pkgmgr.search(&query.q)
-    }.map_err(|e| {
+    // Use async search to support skills.sh API
+    let results = pkgmgr.search_async(&query.q).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e.to_string() })),

@@ -184,10 +184,13 @@ pub enum RegistryAuthType {
 #[serde(rename_all = "lowercase")]
 pub enum RegistryType {
     /// Standard registry with pre-built index.db
-    #[default]
     Standard,
     /// GitHub-based tap (auto-discovers skills from repo)
     Github,
+    /// skills.sh registry (https://skills.sh)
+    #[default]
+    #[serde(rename = "skills.sh")]
+    SkillsSh,
 }
 
 fn default_priority() -> u32 {
@@ -239,14 +242,13 @@ pub struct RegistryConfig {
 impl Default for RegistryConfig {
     fn default() -> Self {
         Self {
-            name: "kungfu-public".to_string(),
-            url: "https://raw.githubusercontent.com/kungfu/kungfu-registry/main"
-                .to_string(),
+            name: "skills.sh".to_string(),
+            url: "https://skills.sh".to_string(),
             priority: 100,
             auth: RegistryAuthType::None,
             auth_key_name: None,
             enabled: true,
-            registry_type: RegistryType::Standard,
+            registry_type: RegistryType::SkillsSh,
             github_repo: None,
             branch: "main".to_string(),
             last_sync: None,

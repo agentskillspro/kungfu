@@ -9,11 +9,11 @@ const routes = [
     meta: { title: 'Dashboard' },
   },
 
-  // Skills routes
+  // Skills routes (unified view with tabs: My Skills, Registry, Installed)
   {
     path: '/skills',
-    name: 'skills-list',
-    component: () => import('../views/SkillsListView.vue'),
+    name: 'skills',
+    component: () => import('../views/SkillsUnifiedView.vue'),
     meta: { title: 'Skills' },
   },
   {
@@ -43,22 +43,6 @@ const routes = [
     name: 'agents-list',
     component: () => import('../views/AgentsListView.vue'),
     meta: { title: 'Agent Directories' },
-  },
-
-  // Package manager
-  {
-    path: '/packages',
-    name: 'packages',
-    component: () => import('../views/PackagesView.vue'),
-    meta: { title: 'Package Manager' },
-  },
-
-  // Security scanner
-  {
-    path: '/security',
-    name: 'security',
-    component: () => import('../views/SecurityView.vue'),
-    meta: { title: 'Security Scanner' },
   },
 
   // Audit log

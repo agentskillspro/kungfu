@@ -18,7 +18,7 @@ use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig, Regist
 use crate::error::{Error, Result};
 
 /// Default registry URL
-pub const DEFAULT_REGISTRY: &str = "https://registry.kungfu.dev";
+pub const DEFAULT_REGISTRY: &str = "https://skills.sh";
 
 /// Parsed skill reference with optional registry prefix
 /// Supports formats like "skill-name" or "registry:skill-name"
@@ -150,6 +150,54 @@ pub struct SkillEntry {
     /// Source repository URL
     #[serde(default)]
     pub source_repo: Option<String>,
+}
+
+/// skills.sh API search response
+#[derive(Debug, Deserialize)]
+pub struct SkillsShSearchResponse {
+    pub query: String,
+    pub skills: Vec<SkillsShSkill>,
+    pub count: usize,
+}
+
+/// skills.sh skill entry from API
+#[derive(Debug, Deserialize)]
+pub struct SkillsShSkill {
+    /// Full ID (e.g., "vercel-labs/agent-skills/vercel-react-best-practices")
+    pub id: String,
+    /// Skill ID (e.g., "vercel-react-best-practices")
+    #[serde(rename = "skillId")]
+    pub skill_id: String,
+    /// Display name
+    pub name: String,
+    /// Install count
+    pub installs: u64,
+    /// Source repository (e.g., "vercel-labs/agent-skills")
+    pub source: String,
+}
+
+impl SkillsShSkill {
+    /// Convert to SkillEntry
+    pub fn to_skill_entry(&self) -> SkillEntry {
+        SkillEntry {
+            name: self.skill_id.clone(),
+            version: "latest".to_string(),
+            description: format!("Skill from {}", self.source),
+            author: Some(self.source.split('/').next().unwrap_or("unknown").to_string()),
+            license: None,
+            checksum: String::new(),
+            download_url: format!("https://github.com/{}", self.source),
+            downloads: self.installs,
+            published_at: String::new(),
+            tags: vec![],
+            dependencies: vec![],
+            verified: false,
+            verified_at: None,
+            verified_by: None,
+            source_registry: Some("skills.sh".to_string()),
+            source_repo: Some(format!("https://github.com/{}", self.source)),
+        }
+    }
 }
 
 /// Registry state for a single registry
@@ -450,6 +498,11 @@ impl PackageManager {
         match registry.config.registry_type {
             RegistryType::Standard => self.update_standard_registry(registry).await,
             RegistryType::Github => self.update_github_registry(registry).await,
+            RegistryType::SkillsSh => {
+                // skills.sh doesn't need index sync - we query the API directly
+                println!("Registry '{}' uses skills.sh API (no index sync needed)", registry.config.name);
+                Ok(0)
+            }
         }
     }
 
@@ -708,17 +761,113 @@ impl PackageManager {
         Ok(count as usize)
     }
 
-    /// Search skills by query across all registries
+    /// Search skills by query across all registries (sync - for local registries only)
     pub fn search(&self, query: &str) -> Result<Vec<SkillEntry>> {
         self.search_with_options(query, None, false)
     }
 
-    /// Search only verified skills
+    /// Search only verified skills (sync)
     pub fn search_verified(&self, query: &str) -> Result<Vec<SkillEntry>> {
         self.search_with_options(query, None, true)
     }
 
-    /// Search with options: registry filter and verified filter
+    /// Async search that supports skills.sh API
+    pub async fn search_async(&self, query: &str) -> Result<Vec<SkillEntry>> {
+        self.search_with_options_async(query, None, false).await
+    }
+
+    /// Async search with options - supports skills.sh and local registries
+    pub async fn search_with_options_async(
+        &self,
+        query: &str,
+        registry_filter: Option<&str>,
+        verified_only: bool,
+    ) -> Result<Vec<SkillEntry>> {
+        let mut all_results: std::collections::HashMap<String, SkillEntry> =
+            std::collections::HashMap::new();
+
+        // Search in priority order (higher priority registries first)
+        for registry in &self.registries {
+            // Apply registry filter if specified
+            if let Some(filter) = registry_filter {
+                if registry.config.name != filter {
+                    continue;
+                }
+            }
+
+            // Handle skills.sh registry type
+            if registry.config.registry_type == RegistryType::SkillsSh {
+                match self.search_skills_sh(query, &registry.config).await {
+                    Ok(results) => {
+                        for mut skill in results {
+                            skill.source_registry = Some(registry.config.name.clone());
+                            all_results.entry(skill.name.clone()).or_insert(skill);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "Warning: Failed to search skills.sh registry '{}': {}",
+                            registry.config.name, e
+                        );
+                    }
+                }
+                continue;
+            }
+
+            // For local registries, check if index exists
+            if !registry.index_path.exists() {
+                continue;
+            }
+
+            match self.search_single_registry(query, registry, verified_only) {
+                Ok(results) => {
+                    for mut skill in results {
+                        skill.source_registry = Some(registry.config.name.clone());
+                        all_results.entry(skill.name.clone()).or_insert(skill);
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "Warning: Failed to search registry '{}': {}",
+                        registry.config.name, e
+                    );
+                }
+            }
+        }
+
+        let mut results: Vec<_> = all_results.into_values().collect();
+        results.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+        Ok(results)
+    }
+
+    /// Search the skills.sh API
+    async fn search_skills_sh(&self, query: &str, config: &RegistryConfig) -> Result<Vec<SkillEntry>> {
+        let client = reqwest::Client::new();
+        let url = format!("{}/api/search", config.url.trim_end_matches('/'));
+
+        let response = client
+            .get(&url)
+            .query(&[("q", query)])
+            .send()
+            .await
+            .map_err(|e| Error::Http(format!("Failed to search skills.sh: {}", e)))?;
+
+        if !response.status().is_success() {
+            return Err(Error::Http(format!(
+                "skills.sh search failed with status: {}",
+                response.status()
+            )));
+        }
+
+        let search_response: SkillsShSearchResponse = response
+            .json::<SkillsShSearchResponse>()
+            .await
+            .map_err(|e| Error::Internal(format!("Failed to parse skills.sh response: {}", e)))?;
+
+        Ok(search_response.skills.into_iter().map(|skill: SkillsShSkill| skill.to_skill_entry()).collect())
+    }
+
+    /// Search with options: registry filter and verified filter (sync - for local registries)
     pub fn search_with_options(
         &self,
         query: &str,
@@ -735,6 +884,11 @@ impl PackageManager {
                 if registry.config.name != filter {
                     continue;
                 }
+            }
+
+            // Skip skills.sh registries in sync search (use search_async instead)
+            if registry.config.registry_type == RegistryType::SkillsSh {
+                continue;
             }
 
             if !registry.index_path.exists() {
@@ -901,8 +1055,8 @@ impl PackageManager {
 
     /// Install a skill
     pub async fn install(&self, name: &str, _version: Option<&str>) -> Result<InstallResult> {
-        // Get skill info
-        let entry = self.info(name)?
+        // Get skill info - try async search for skills.sh first
+        let entry = self.info_async(name).await?
             .ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
 
         // Check if already installed
@@ -917,17 +1071,161 @@ impl PackageManager {
             }
         }
 
-        // Check if this is from a GitHub tap registry
-        let is_github_tap = entry.source_registry.as_ref()
+        // Check registry type
+        let registry_type = entry.source_registry.as_ref()
             .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
-            .map(|r| r.config.registry_type == RegistryType::Github)
-            .unwrap_or(false);
+            .map(|r| r.config.registry_type.clone())
+            .unwrap_or(RegistryType::Standard);
 
-        if is_github_tap {
-            self.install_from_github(&entry).await
-        } else {
-            self.install_from_standard(&entry).await
+        match registry_type {
+            RegistryType::SkillsSh => self.install_from_skills_sh(&entry).await,
+            RegistryType::Github => self.install_from_github(&entry).await,
+            RegistryType::Standard => self.install_from_standard(&entry).await,
         }
+    }
+
+    /// Get skill info with async support for skills.sh
+    pub async fn info_async(&self, name: &str) -> Result<Option<SkillEntry>> {
+        // First try skills.sh registries
+        for registry in &self.registries {
+            if registry.config.registry_type == RegistryType::SkillsSh {
+                // Search skills.sh for the specific skill
+                if let Ok(results) = self.search_skills_sh(name, &registry.config).await {
+                    // Find exact match
+                    if let Some(mut entry) = results.into_iter().find(|e| e.name == name) {
+                        entry.source_registry = Some(registry.config.name.clone());
+                        return Ok(Some(entry));
+                    }
+                }
+            }
+        }
+
+        // Fall back to local registries
+        self.info(name)
+    }
+
+    /// Install from skills.sh (GitHub-based with dynamic path discovery)
+    async fn install_from_skills_sh(&self, entry: &SkillEntry) -> Result<InstallResult> {
+        println!("Downloading {} from skills.sh...", entry.name);
+
+        // Parse the source repo (e.g., "https://github.com/vercel-labs/agent-skills")
+        let source_repo = entry.source_repo.as_ref()
+            .ok_or_else(|| Error::Internal("No source repo for skills.sh skill".to_string()))?;
+
+        // Extract owner/repo from GitHub URL
+        let repo_path = source_repo
+            .trim_start_matches("https://github.com/")
+            .trim_end_matches('/');
+
+        // Create skill directory
+        let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
+        fs::create_dir_all(&skill_dir)?;
+
+        let client = reqwest::Client::new();
+
+        // Use GitHub tree API to find the skill location
+        let tree_url = format!(
+            "https://api.github.com/repos/{}/git/trees/main?recursive=1",
+            repo_path
+        );
+
+        let tree_response = client
+            .get(&tree_url)
+            .header("User-Agent", "kungfu")
+            .send()
+            .await
+            .map_err(|e| Error::Http(format!("Failed to get repo tree: {}", e)))?;
+
+        if !tree_response.status().is_success() {
+            return Err(Error::Http(format!(
+                "Failed to get repo tree: {}",
+                tree_response.status()
+            )));
+        }
+
+        let tree_data: serde_json::Value = tree_response
+            .json()
+            .await
+            .map_err(|e| Error::Internal(format!("Failed to parse tree response: {}", e)))?;
+
+        // Find directories that end with the skill name and contain SKILL.md or AGENTS.md
+        let skill_name = &entry.name;
+        let mut skill_base_path: Option<String> = None;
+
+        if let Some(tree) = tree_data.get("tree").and_then(|t| t.as_array()) {
+            // First, find directories ending with the skill name
+            for item in tree {
+                if let (Some(path), Some(item_type)) = (
+                    item.get("path").and_then(|p| p.as_str()),
+                    item.get("type").and_then(|t| t.as_str()),
+                ) {
+                    // Check if this is a file in a directory named after the skill
+                    if item_type == "blob" &&
+                       (path.ends_with(&format!("{}/SKILL.md", skill_name)) ||
+                        path.ends_with(&format!("{}/AGENTS.md", skill_name))) {
+                        // Extract the base path (directory containing the skill files)
+                        if let Some(base) = path.rsplit_once('/') {
+                            skill_base_path = Some(base.0.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let base_path = skill_base_path.ok_or_else(|| {
+            Error::Internal(format!(
+                "Could not find skill '{}' in repository {}",
+                skill_name, source_repo
+            ))
+        })?;
+
+        println!("Found skill at: {}", base_path);
+
+        // Download all files from the skill directory
+        let skill_files = ["SKILL.md", "AGENTS.md", "README.md", "metadata.json"];
+        let mut downloaded_any = false;
+
+        for filename in &skill_files {
+            let url = format!(
+                "https://raw.githubusercontent.com/{}/main/{}/{}",
+                repo_path, base_path, filename
+            );
+
+            match client.get(&url).send().await {
+                Ok(response) if response.status().is_success() => {
+                    let content = response.bytes().await
+                        .map_err(|e| Error::Internal(format!("Failed to read {}: {}", filename, e)))?;
+                    fs::write(skill_dir.join(filename), &content)?;
+                    downloaded_any = true;
+                    println!("  Downloaded {}", filename);
+                }
+                _ => continue,
+            }
+        }
+
+        if !downloaded_any {
+            return Err(Error::Internal(format!(
+                "Could not download any skill files for {} from {}",
+                entry.name, source_repo
+            )));
+        }
+
+        // Record installation
+        let conn = self.open_installed_db()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
+            params![entry.name, entry.version, entry.source_registry],
+        ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
+
+        println!("Installed {} from skills.sh", entry.name);
+
+        Ok(InstallResult {
+            name: entry.name.clone(),
+            version: entry.version.clone(),
+            already_installed: false,
+            upgraded: false,
+        })
     }
 
     /// Install from a standard registry (zip package)
