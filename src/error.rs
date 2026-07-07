@@ -13,6 +13,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Main error type for the KungFu runtime
 #[derive(Error, Debug)]
+// Upload/RegistryExists variants are produced by the deferred registry-sync work.
+#[allow(dead_code)]
 pub enum Error {
     #[error("Configuration error: {0}")]
     Config(String),

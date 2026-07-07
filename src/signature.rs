@@ -277,7 +277,7 @@ mod tests {
 
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("skill.json"), "{}").unwrap();
-        std::fs::write(dir.path().join("skill.wasm"), &[0u8; 8]).unwrap();
+        std::fs::write(dir.path().join("skill.wasm"), [0u8; 8]).unwrap();
 
         // Should return Ok(false) - no signature but not required
         let result = verifier.verify_skill(dir.path(), None);
@@ -289,7 +289,7 @@ mod tests {
     fn test_compute_skill_hash() {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("skill.json"), r#"{"name":"test"}"#).unwrap();
-        std::fs::write(dir.path().join("skill.wasm"), &[0, 97, 115, 109]).unwrap();
+        std::fs::write(dir.path().join("skill.wasm"), [0, 97, 115, 109]).unwrap();
 
         let hash = SignatureVerifier::compute_skill_hash(dir.path()).unwrap();
         assert_eq!(hash.len(), 32);

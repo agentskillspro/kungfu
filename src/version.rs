@@ -32,6 +32,9 @@ pub struct VersionManager {
     db_path: PathBuf,
 }
 
+// delete_all_versions/has_versions/version_count are part of the version-store
+// API not yet surfaced through the CLI/server.
+#[allow(dead_code)]
 impl VersionManager {
     /// Create a new version manager
     pub fn new(config_dir: &Path) -> Result<Self> {

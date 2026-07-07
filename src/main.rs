@@ -761,8 +761,8 @@ async fn main() -> Result<()> {
                 println!("No skills found matching '{}'", query);
             } else {
                 println!(
-                    "{:<25} {:<10} {:<8} {:<12} {}",
-                    "NAME", "VERSION", "VERIFIED", "REGISTRY", "DESCRIPTION"
+                    "{:<25} {:<10} {:<8} {:<12} DESCRIPTION",
+                    "NAME", "VERSION", "VERIFIED", "REGISTRY"
                 );
                 println!("{}", "-".repeat(85));
                 for skill in results {
@@ -1005,7 +1005,7 @@ async fn main() -> Result<()> {
             if available {
                 // List all available from index
                 let results = pm.search("")?;
-                println!("{:<30} {:<12} {}", "NAME", "VERSION", "DOWNLOADS");
+                println!("{:<30} {:<12} DOWNLOADS", "NAME", "VERSION");
                 println!("{}", "-".repeat(60));
                 for skill in results {
                     println!("{:<30} {:<12} {}", skill.name, skill.version, skill.downloads);
@@ -1017,7 +1017,7 @@ async fn main() -> Result<()> {
                     println!("No skills installed");
                     println!("\nRun 'kungfu update' to sync the registry, then 'kungfu search' to find skills");
                 } else {
-                    println!("{:<30} {:<12} {}", "NAME", "VERSION", "INSTALLED");
+                    println!("{:<30} {:<12} INSTALLED", "NAME", "VERSION");
                     println!("{}", "-".repeat(60));
                     for skill in installed {
                         let pinned = if skill.pinned { " (pinned)" } else { "" };
@@ -1117,7 +1117,7 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             let pm = pkgmgr::PackageManager::from_config(config)?;
             let registries = pm.list_registries();
 
-            println!("{:<20} {:<8} {:<10} {}", "NAME", "PRIORITY", "AUTH", "URL");
+            println!("{:<20} {:<8} {:<10} URL", "NAME", "PRIORITY", "AUTH");
             println!("{}", "-".repeat(80));
 
             for reg in registries {
@@ -1366,7 +1366,7 @@ fn handle_auth_command(cmd: AuthCommands, config: &Config) -> Result<()> {
                 println!("API keys: none configured");
             } else {
                 println!("API keys:");
-                for (name, _) in &config.auth.api_keys {
+                for name in config.auth.api_keys.keys() {
                     let env_name = format!("KUNGFU_AUTH_{}", name.to_uppercase().replace('-', "_"));
                     let configured = !config.auth.api_keys.get(name).unwrap().is_empty()
                         || std::env::var(&env_name).is_ok();
@@ -1539,8 +1539,6 @@ async fn publish_skill(
     no_validate: bool,
     dry_run: bool,
 ) -> Result<()> {
-    use std::process::Command;
-
     let skill_path = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -1828,7 +1826,8 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
 
     // Fork the registry (if not already forked)
     println!("  Forking registry (if needed)...");
-    let fork_result = Command::new("gh")
+    // Fork may fail if the repo is already forked, which is fine; result ignored.
+    let _fork_result = Command::new("gh")
         .args(["repo", "fork", PUBLIC_REGISTRY, "--clone=false"])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to fork: {}", e)))?;
@@ -1966,11 +1965,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Rate a skill (stores rating locally)
-fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, config: &Config) -> Result<()> {
+fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, _config: &Config) -> Result<()> {
     use rusqlite::Connection;
 
     // Validate star rating
-    if stars < 1 || stars > 5 {
+    if !(1..=5).contains(&stars) {
         return Err(Error::Config("Star rating must be between 1 and 5".into()));
     }
 
@@ -2296,7 +2295,7 @@ async fn validate_skill(path: &PathBuf) -> Result<()> {
             }
         }
 
-    } else if path.extension().map_or(false, |e| e == "wasm") {
+    } else if path.extension().is_some_and(|e| e == "wasm") {
         // Validate standalone WASM file
         print!("  WASM module... ");
         match std::fs::read(path) {
@@ -2749,7 +2748,7 @@ Only output the JSON, nothing else."#, skill_content, scripts_content);
     })
 }
 
-async fn scan_skill_command(path: &PathBuf, verbose: bool, format: &str, deep: bool) -> Result<()> {
+async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool) -> Result<()> {
     use scan::{scan_skill, print_scan_result, SecurityStatus};
 
     if !path.exists() {
@@ -2893,7 +2892,7 @@ async fn run_skill(
     skill_name: &str,
     input_str: &str,
     input_file: Option<PathBuf>,
-    skills_dir: &PathBuf,
+    skills_dir: &Path,
     verbose: bool,
     config: &Config,
 ) -> Result<()> {
@@ -3725,7 +3724,7 @@ async fn build_skill(path: &Path, release: bool) -> Result<()> {
                 if let Ok(entries) = std::fs::read_dir(&wasm_dir) {
                     for entry in entries.flatten() {
                         let path = entry.path();
-                        if path.extension().map_or(false, |e| e == "wasm") {
+                        if path.extension().is_some_and(|e| e == "wasm") {
                             let dest = skill_path.join("skill.wasm");
                             std::fs::copy(&path, &dest)?;
                             let size = std::fs::metadata(&dest)?.len();
@@ -3844,7 +3843,6 @@ async fn run_agent_skill_test(
     show_skill: bool,
 ) -> Result<()> {
     use std::io::{self, BufRead, Write};
-    use std::process::{Command, Stdio};
 
     let skill_md_path = path.join("SKILL.md");
     let scripts_dir = path.join("scripts");
@@ -4182,7 +4180,7 @@ async fn run_benchmark(
     skill_name: &str,
     iterations: u32,
     input_str: &str,
-    skills_dir: &PathBuf,
+    skills_dir: &Path,
     output_format: &str,
     config: &Config,
 ) -> Result<()> {
@@ -4292,7 +4290,7 @@ async fn run_benchmark(
 
 async fn run_repl(
     skill_name: &str,
-    skills_dir: &PathBuf,
+    skills_dir: &Path,
     config: &Config,
 ) -> Result<()> {
     use config::ResourceLimits;

@@ -2,12 +2,16 @@
 //!
 //! Provides session-like container management compatible with Claude's container API.
 //! Containers persist state (files, env vars) across multiple skill executions.
+//!
+//! The container runtime is scaffolding that is wired into the server/CLI
+//! incrementally; some request/response types and manager methods are not yet
+//! reachable, so dead-code analysis is relaxed for this module.
+#![allow(dead_code)]
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};

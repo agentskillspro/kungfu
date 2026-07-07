@@ -22,9 +22,6 @@ use crate::error::{Error, Result};
 use crate::registry::SkillRegistry;
 use crate::skill::SkillMetadata;
 
-/// Result type alias for the TUI
-pub type AppResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
 /// Active tab in the TUI
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -69,11 +66,14 @@ pub struct App {
 
     // Async channels for background tasks
     pub message_rx: mpsc::Receiver<ChatServiceMessage>,
+    #[allow(dead_code)] // retained for the async chat-service wiring (deferred)
     pub message_tx: mpsc::Sender<ChatServiceMessage>,
 }
 
 /// Messages from background chat service
 #[derive(Debug)]
+// Streaming variants emitted by the async chat service, wired incrementally.
+#[allow(dead_code)]
 pub enum ChatServiceMessage {
     /// Streaming text chunk
     TextChunk(String),

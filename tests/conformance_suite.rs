@@ -73,6 +73,7 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
 struct TestServer {
     child: Child,
     base_url: String,
+    #[allow(dead_code)] // retained for debugging; base_url already encodes it
     port: u16,
 }
 
@@ -225,10 +226,8 @@ mod list_skills_endpoint {
         let client = Client::new();
 
         let resp = client.get(server.url("/v1/skills")).send().await.unwrap();
-        let skills: Vec<serde_json::Value> = resp.json().await.unwrap();
-
-        // Response is already parsed as Vec, so it's an array
-        assert!(true, "Response should be an array");
+        // Deserializing as a Vec asserts the response is a JSON array.
+        let _skills: Vec<serde_json::Value> = resp.json().await.unwrap();
     }
 
     #[tokio::test]

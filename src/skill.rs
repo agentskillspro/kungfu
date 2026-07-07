@@ -396,6 +396,7 @@ pub struct LoadedSkill {
     pub scripts: Vec<ScriptInfo>,
 
     /// All detected dependencies (for user display)
+    #[allow(dead_code)] // populated during load; consumed by deferred dep-check
     pub all_dependencies: Vec<String>,
 
     /// Markdown instructions (content after frontmatter)
@@ -611,6 +612,7 @@ impl ExecuteResult {
         self
     }
 
+    #[allow(dead_code)] // builder used once container runtime is wired to exec
     pub fn with_container(mut self, container: ContainerInfo) -> Self {
         self.container = Some(container);
         self

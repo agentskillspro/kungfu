@@ -18,6 +18,7 @@ use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig, Regist
 use crate::error::{Error, Result};
 
 /// Default registry URL
+#[allow(dead_code)] // default used once registry-sync lands
 pub const DEFAULT_REGISTRY: &str = "https://skills.sh";
 
 /// Parsed skill reference with optional registry prefix
@@ -30,6 +31,8 @@ pub struct SkillRef {
     pub name: String,
 }
 
+// Constructors for programmatic SkillRef building, used by deferred registry work.
+#[allow(dead_code)]
 impl SkillRef {
     /// Create a new skill reference
     pub fn new(name: impl Into<String>) -> Self {
@@ -112,6 +115,8 @@ struct GitHubTreeItem {
 
 /// Information about a skill discovered in a GitHub repository
 #[derive(Debug, Clone)]
+// Deserialized from the GitHub API; not every field is read yet.
+#[allow(dead_code)]
 pub struct GitHubSkillInfo {
     /// Skill name (directory name)
     pub name: String,
@@ -154,6 +159,8 @@ pub struct SkillEntry {
 
 /// skills.sh API search response
 #[derive(Debug, Deserialize)]
+// Deserialized from the skills.sh search API; not every field is read yet.
+#[allow(dead_code)]
 pub struct SkillsShSearchResponse {
     pub query: String,
     pub skills: Vec<SkillsShSkill>,
@@ -162,6 +169,8 @@ pub struct SkillsShSearchResponse {
 
 /// skills.sh skill entry from API
 #[derive(Debug, Deserialize)]
+// Deserialized from the skills.sh search API; not every field is read yet.
+#[allow(dead_code)]
 pub struct SkillsShSkill {
     /// Full ID (e.g., "vercel-labs/agent-skills/vercel-react-best-practices")
     pub id: String,
@@ -247,7 +256,7 @@ impl PackageManager {
             .filter(|r| r.enabled)
             .cloned()
             .collect();
-        registry_configs.sort_by(|a, b| b.priority.cmp(&a.priority));
+        registry_configs.sort_by_key(|a| std::cmp::Reverse(a.priority));
 
         // If no registries configured, use default
         if registry_configs.is_empty() {
@@ -365,7 +374,7 @@ impl PackageManager {
         let index_path = self.config_dir.join(format!("index-{}.db", config.name));
         self.registries.push(RegistryState { config, index_path });
         self.registries
-            .sort_by(|a, b| b.config.priority.cmp(&a.config.priority));
+            .sort_by_key(|a| std::cmp::Reverse(a.config.priority));
         Ok(())
     }
 
@@ -602,7 +611,7 @@ impl PackageManager {
                 let skill_name = if skill_dir.is_empty() {
                     repo_name.to_string() // Root SKILL.md, use repo name
                 } else {
-                    skill_dir.split('/').last().unwrap_or(&skill_dir).to_string()
+                    skill_dir.split('/').next_back().unwrap_or(&skill_dir).to_string()
                 };
 
                 let raw_base_url = if skill_dir.is_empty() {
@@ -767,6 +776,7 @@ impl PackageManager {
     }
 
     /// Search only verified skills (sync)
+    #[allow(dead_code)] // verified-only search, exposed by deferred registry work
     pub fn search_verified(&self, query: &str) -> Result<Vec<SkillEntry>> {
         self.search_with_options(query, None, true)
     }
@@ -836,7 +846,7 @@ impl PackageManager {
         }
 
         let mut results: Vec<_> = all_results.into_values().collect();
-        results.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+        results.sort_by_key(|a| std::cmp::Reverse(a.downloads));
         Ok(results)
     }
 
@@ -913,7 +923,7 @@ impl PackageManager {
         }
 
         let mut results: Vec<_> = all_results.into_values().collect();
-        results.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+        results.sort_by_key(|a| std::cmp::Reverse(a.downloads));
         Ok(results)
     }
 

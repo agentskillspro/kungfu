@@ -62,6 +62,8 @@ pub struct AuditLog {
     db_path: PathBuf,
 }
 
+// export_json is a serialization helper kept for the audit-export feature.
+#[allow(dead_code)]
 impl AuditLog {
     /// Create a new audit log
     pub fn new() -> Result<Self> {
@@ -184,10 +186,8 @@ impl AuditLog {
         }).map_err(|e| Error::Internal(format!("Failed to query audit log: {}", e)))?;
 
         let mut result = Vec::new();
-        for entry in entries {
-            if let Ok(e) = entry {
-                result.push(e);
-            }
+        for e in entries.flatten() {
+            result.push(e);
         }
 
         Ok(result)
@@ -305,6 +305,9 @@ pub struct AuditLogger {
     max_entries: usize,
 }
 
+// recent/all/clear/export_json back the audit-read API endpoints, which are
+// stubbed until the logger exposes stored entries.
+#[allow(dead_code)]
 impl AuditLogger {
     /// Create a new audit logger
     pub fn new(max_entries: usize) -> Self {

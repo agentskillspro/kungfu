@@ -4,7 +4,7 @@ use crate::tui::services::{ChatMessage, MessageRole, SkillCall, SkillCallStatus}
 use crate::tui::theme::Theme;
 
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},

@@ -13,5 +13,6 @@ pub trait LlmProvider: Send + Sync {
     async fn generate(&self, messages: &[ChatMessage], skills: &[String]) -> ChatResponse;
 
     /// Check if this is a mock provider
+    #[allow(dead_code)] // distinguishes mock vs real provider (deferred)
     fn is_mock(&self) -> bool;
 }

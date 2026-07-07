@@ -15,9 +15,11 @@ impl Theme {
     pub const SUCCESS: Color = Color::Rgb(34, 197, 94);       // Green
     pub const WARNING: Color = Color::Rgb(234, 179, 8);       // Yellow
     pub const ERROR: Color = Color::Rgb(239, 68, 68);         // Red
+    #[allow(dead_code)] // full palette; not every swatch is used yet
     pub const INFO: Color = Color::Rgb(6, 182, 212);          // Cyan
 
     // Background colors
+    #[allow(dead_code)] // full palette; not every swatch is used yet
     pub const BG_DARK: Color = Color::Rgb(17, 24, 39);        // Dark gray
     pub const BG_MEDIUM: Color = Color::Rgb(31, 41, 55);      // Medium gray
     pub const BG_LIGHT: Color = Color::Rgb(55, 65, 81);       // Light gray

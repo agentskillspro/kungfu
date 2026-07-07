@@ -371,6 +371,7 @@ impl AgentConfig {
     }
 
     /// Expand ~ in path to home directory
+    #[allow(dead_code)] // used by deferred agent-scope path resolution
     pub fn expanded_path(&self) -> Option<std::path::PathBuf> {
         let path = &self.skills_dir;
         if path.starts_with("~/") {

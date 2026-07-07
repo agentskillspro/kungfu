@@ -29,7 +29,7 @@ static METRICS_HANDLE: std::sync::OnceLock<metrics_exporter_prometheus::Promethe
 
 use crate::agents::{AgentManager, AgentInfo, DiscoveredSkill, create_custom_agent};
 use crate::audit::{AuditLogger, AuditEvent, ServerAuditEntry, generate_request_id};
-use crate::config::{Config, ResourceLimits, AgentConfig, AgentType, AgentScope};
+use crate::config::{Config, ResourceLimits};
 use crate::container::ContainerManager;
 use crate::error::{Error, Result};
 use crate::pkgmgr::{PackageManager, InstalledSkill, SkillEntry};
@@ -37,7 +37,7 @@ use crate::registry::SkillRegistry;
 use crate::runtime::WasmRuntime;
 use crate::scan::scan_skill as security_scan_skill;
 use crate::scan_store::{ScanStore, StoredScanResult, ScanSummary};
-use crate::skill::{ContainerInfo, ExecuteRequest, ExecuteResult, SkillMetadata};
+use crate::skill::{ExecuteRequest, ExecuteResult, SkillMetadata};
 use crate::version::{SkillVersion, VersionManager};
 
 /// TLS configuration for HTTPS
@@ -694,8 +694,8 @@ async fn execute_skill(
     };
 
     // Check policy
-    if !state.config.policy.allow_all {
-        if !state.config.policy.allowed_skills.contains(&request.skill_name) {
+    if !state.config.policy.allow_all
+        && !state.config.policy.allowed_skills.contains(&request.skill_name) {
             // Log policy denied
             if let Some(ref audit) = state.audit {
                 let entry = ServerAuditEntry {
@@ -717,7 +717,6 @@ async fn execute_skill(
                 request.skill_name
             )));
         }
-    }
 
     if state.config.policy.denied_skills.contains(&request.skill_name) {
         // Log policy denied
@@ -1473,7 +1472,7 @@ async fn update_skill_content(
     }
 
     // Write content
-    let bytes = request.content.as_bytes().len();
+    let bytes = request.content.len();
     std::fs::write(&file_path, &request.content)?;
 
     // Set executable permissions for scripts (Unix only)
@@ -1827,6 +1826,7 @@ struct AddAgentRequest {
     name: String,
     skills_dir: String,
     #[serde(default)]
+    #[allow(dead_code)] // API field; consumed once agent typing is implemented
     agent_type: Option<String>,
 }
 
@@ -1933,6 +1933,7 @@ struct InstalledPackagesResponse {
 struct SearchQuery {
     q: String,
     #[serde(default)]
+    #[allow(dead_code)] // API field; consumed once verified search is wired
     verified_only: Option<bool>,
 }
 
@@ -2478,6 +2479,7 @@ struct ScanErrorEntry {
 #[derive(Deserialize)]
 struct AuditQuery {
     #[serde(default = "default_audit_limit")]
+    #[allow(dead_code)] // part of the API contract; read once audit-read is wired
     limit: usize,
 }
 
@@ -2487,17 +2489,12 @@ fn default_audit_limit() -> usize {
 
 /// Get recent audit entries
 async fn get_recent_audit(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<AuditQuery>,
+    State(_state): State<Arc<AppState>>,
+    Query(_query): Query<AuditQuery>,
 ) -> Json<AuditResponse> {
-    // For now, return empty if no audit logger
-    // In a full implementation, we'd read from audit log file
-    let entries: Vec<ServerAuditEntry> = if let Some(ref audit) = state.audit {
-        // Get recent entries from memory (audit logger would need to expose this)
-        Vec::new() // Placeholder - audit logger doesn't expose entries yet
-    } else {
-        Vec::new()
-    };
+    // Placeholder: the audit logger does not yet expose stored entries, so we
+    // always return an empty list. Wired up as part of the audit-read task.
+    let entries: Vec<ServerAuditEntry> = Vec::new();
 
     Json(AuditResponse { entries })
 }

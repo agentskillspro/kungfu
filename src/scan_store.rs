@@ -276,6 +276,7 @@ impl ScanStore {
     }
 
     /// Get the N most recent scans across all skills
+    #[allow(dead_code)] // scan-history query, exposed by a deferred endpoint
     pub fn get_recent_scans(&self, limit: usize) -> Result<Vec<StoredScanResult>> {
         let conn = self.open_db()?;
 

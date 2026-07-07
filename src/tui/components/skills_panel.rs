@@ -18,6 +18,7 @@ pub struct SkillsPanel {
     /// Current selection state
     pub state: ListState,
     /// Search filter (future use)
+    #[allow(dead_code)] // backs the skills-panel search box (deferred)
     pub search_filter: String,
 }
 

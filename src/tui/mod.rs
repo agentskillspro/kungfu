@@ -19,6 +19,8 @@ use std::path::PathBuf;
 
 /// TUI configuration
 #[derive(Debug, Clone)]
+// Config fields consumed once the real LLM provider is wired (deferred).
+#[allow(dead_code)]
 pub struct TuiConfig {
     /// Skills directory
     pub skills_dir: PathBuf,

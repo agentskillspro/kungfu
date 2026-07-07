@@ -232,6 +232,7 @@ impl SkillRegistry {
     /// Add a new skill to the registry
     ///
     /// Returns an error if a skill with the same name already exists.
+    #[allow(dead_code)] // programmatic registry insertion, not yet wired to a command
     pub fn add(&self, skill: LoadedSkill) -> Result<()> {
         let name = skill.manifest.name.clone();
 

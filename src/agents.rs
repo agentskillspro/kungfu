@@ -67,6 +67,9 @@ pub struct AgentManager {
     cwd: PathBuf,
 }
 
+// Several accessors are part of the AgentManager API used by the (deferred)
+// agent-scoped skill work and are not all wired into the CLI/server yet.
+#[allow(dead_code)]
 impl AgentManager {
     /// Create a new agent manager with the given configuration
     pub fn new(agents: Vec<AgentConfig>) -> Self {
@@ -322,7 +325,7 @@ impl AgentManager {
 
         // Sort by priority (descending)
         let mut sorted_agents: Vec<_> = self.agents.iter().collect();
-        sorted_agents.sort_by(|a, b| b.priority.cmp(&a.priority));
+        sorted_agents.sort_by_key(|a| std::cmp::Reverse(a.priority));
 
         for agent in sorted_agents {
             if agent.enabled {

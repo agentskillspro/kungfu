@@ -3,7 +3,6 @@
 //! Executes bash and python scripts from the scripts/ directory.
 //! This provides full Claude Skills compatibility.
 
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -170,6 +169,7 @@ fn wait_with_timeout(
 }
 
 /// Check if required dependencies are available
+#[allow(dead_code)] // dependency-preflight helper, not yet wired into run/exec
 pub fn check_dependencies(skill: &LoadedSkill) -> Vec<(String, bool)> {
     let mut results = Vec::new();
 
@@ -190,6 +190,7 @@ pub fn check_dependencies(skill: &LoadedSkill) -> Vec<(String, bool)> {
 }
 
 /// Check if a Python package is installed
+#[allow(dead_code)] // helper for check_dependencies (see above)
 fn check_python_package(package: &str) -> bool {
     Command::new("python3")
         .args(["-c", &format!("import {}", package)])
@@ -201,6 +202,7 @@ fn check_python_package(package: &str) -> bool {
 }
 
 /// Check if a system command is available
+#[allow(dead_code)] // helper for check_dependencies (see above)
 fn check_system_command(cmd: &str) -> bool {
     Command::new("which")
         .arg(cmd)
