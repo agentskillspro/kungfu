@@ -18,6 +18,7 @@ use tower_governor::GovernorLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
+#[cfg(feature = "embedded-ui")]
 use crate::embedded_ui::{serve_embedded_ui, has_embedded_ui};
 use tokio::signal;
 use tracing::{info, warn};
@@ -174,7 +175,7 @@ pub fn create_test_router(
         audit: None,       // No audit in tests
         versions: None,    // No versioning in tests
         containers: None,  // No containers in tests
-        agents: parking_lot::RwLock::new(AgentManager::new(config.agents)),
+        agents: parking_lot::RwLock::new(AgentManager::new(config.agents.clone())),
         pkgmgr: parking_lot::RwLock::new(PackageManager::from_config(&config).ok()),
         scan_store: None,
     });
@@ -425,13 +426,28 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         } else {
             warn!(path = %static_path.display(), "Static directory does not exist");
         }
-    } else if has_embedded_ui() {
-        // Serve embedded UI assets at /ui
-        app = app.route("/ui", axum::routing::get(serve_embedded_ui))
-            .route("/ui/", axum::routing::get(serve_embedded_ui))
-            .route("/ui/*path", axum::routing::get(serve_embedded_ui));
+    } else {
+        // No static directory configured. Use the embedded UI if it was compiled
+        // in via the `embedded-ui` feature; otherwise serve a small placeholder so
+        // `/ui` responds gracefully instead of 404-ing on an unbuilt frontend.
+        #[cfg(feature = "embedded-ui")]
+        if has_embedded_ui() {
+            app = app
+                .route("/ui", axum::routing::get(serve_embedded_ui))
+                .route("/ui/", axum::routing::get(serve_embedded_ui))
+                .route("/ui/*path", axum::routing::get(serve_embedded_ui));
 
-        info!("Web UI enabled at /ui (embedded)");
+            info!("Web UI enabled at /ui (embedded)");
+        }
+
+        #[cfg(not(feature = "embedded-ui"))]
+        {
+            app = app
+                .route("/ui", axum::routing::get(ui_not_bundled))
+                .route("/ui/", axum::routing::get(ui_not_bundled));
+
+            info!("Web UI not bundled (rebuild with --features embedded-ui); /ui returns a placeholder");
+        }
     }
 
     // Add middleware
@@ -555,6 +571,19 @@ async fn metrics_handler() -> String {
         Some(handle) => handle.render(),
         None => "# Metrics not initialized".to_string(),
     }
+}
+
+/// Placeholder for the `/ui` routes when the binary was built without the
+/// `embedded-ui` feature (the Vue frontend is not bundled).
+#[cfg(not(feature = "embedded-ui"))]
+async fn ui_not_bundled() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({
+            "error": "web_ui_not_bundled",
+            "message": "This build does not include the web UI. Rebuild with `--features embedded-ui` (after building web-ui/dist), or set a static_dir in the server config.",
+        })),
+    )
 }
 
 /// GET /v1/skills - List available skills (JSON format)

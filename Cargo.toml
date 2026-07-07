@@ -12,6 +12,10 @@ categories = ["command-line-utilities", "wasm", "web-programming"]
 [features]
 default = []
 test-utils = []
+# Bundles the pre-built Vue web UI (web-ui/dist) into the binary via rust-embed.
+# OFF by default so a fresh clone builds without first running the frontend build.
+# Enable with `--features embedded-ui` after building web-ui (see install.sh).
+embedded-ui = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
 # Memory Allocator
@@ -87,9 +91,9 @@ async-openai = "0.27"
 # System info
 gethostname = "0.4"
 
-# Embedded Web UI
-rust-embed = { version = "8", features = ["compression"] }
-mime_guess = "2"
+# Embedded Web UI (only compiled in with the `embedded-ui` feature)
+rust-embed = { version = "8", features = ["compression"], optional = true }
+mime_guess = { version = "2", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

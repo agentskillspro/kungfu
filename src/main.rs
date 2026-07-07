@@ -19,6 +19,7 @@ mod agents;
 mod audit;
 mod config;
 mod container;
+#[cfg(feature = "embedded-ui")]
 mod embedded_ui;
 mod error;
 mod hostfn;
