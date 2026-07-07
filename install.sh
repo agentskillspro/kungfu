@@ -126,8 +126,8 @@ timeout_ms = 30000
 path = "~/.kungfu/skills"
 
 [[registry]]
-name = "openskills"
-url = "https://raw.githubusercontent.com/openskills/kungfu-registry/main"
+name = "claudeskillspro"
+url = "https://raw.githubusercontent.com/claudeskillspro/kungfu-registry/main"
 registry_type = "github"
 priority = 100
 EOF

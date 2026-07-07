@@ -1793,7 +1793,7 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
 async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     use std::process::Command;
 
-    const PUBLIC_REGISTRY: &str = "kungfu-skills/registry";
+    const PUBLIC_REGISTRY: &str = "claudeskillspro/kungfu-registry";
 
     println!("Step 3: Creating PR to public registry...");
     println!();

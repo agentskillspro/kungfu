@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["KungFu Contributors"]
 description = "WASM sandbox runtime for KungFu - secure skill execution with single binary deployment"
 license = "MIT"
-repository = "https://github.com/kungfu-skills/kungfu"
+repository = "https://github.com/claudeskillspro/kungfu"
 keywords = ["wasm", "skills", "sandbox", "llm", "ai"]
 categories = ["command-line-utilities", "wasm", "web-programming"]
 
