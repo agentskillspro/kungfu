@@ -3,10 +3,12 @@ name = "kungfu"
 version = "0.1.0"
 edition = "2021"
 authors = ["KungFu Contributors"]
-description = "WASM sandbox runtime for KungFu - secure skill execution with single binary deployment"
+description = "Agent Skills, secured — self-hosted, security-scanning skills server and registry for enterprises. Scan, test, publish, and serve SKILL.md behind your firewall."
 license = "MIT"
+homepage = "https://kungfu.claudeskillspro.com"
 repository = "https://github.com/claudeskillspro/kungfu"
-keywords = ["wasm", "skills", "sandbox", "llm", "ai"]
+readme = "README.md"
+keywords = ["skills", "security", "scanner", "claude", "sandbox"]
 categories = ["command-line-utilities", "wasm", "web-programming"]
 
 [features]

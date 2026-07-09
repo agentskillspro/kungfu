@@ -1,11 +1,29 @@
-# KungFu
+# KungFu — Agent Skills, Secured
 
-**Agent Skills, Secured.**
+**kungfu is an open-source, self-hosted skills server that security-scans Claude Agent Skills (`SKILL.md`) before they run** — detecting prompt injection, data exfiltration, and dangerous footguns, then letting your team test, publish (scan-gated), serve, and install skills entirely behind your firewall. Single Rust binary, WASM sandbox runtime, no cloud dependency. Built for enterprises that need on-prem, air-gapped, supply-chain-safe skill management.
 
-*Create. Scan. Publish. Trust.*
+*Create. Scan. Test. Publish. Trust — self-hosted.*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![100% Agent Skills Spec Compatible](https://img.shields.io/badge/Agent%20Skills-100%25%20Compatible-green)](docs/agent-skills-spec/README.md)
+[![Website](https://img.shields.io/badge/site-kungfu.claudeskillspro.com-6E56CF.svg)](https://kungfu.claudeskillspro.com)
+[![Docs](https://img.shields.io/badge/docs-Agent%20Skills%20Spec-green.svg)](docs/agent-skills-spec/README.md)
+
+Keywords: Claude skills security, Agent Skills scanner, prompt injection detection, self-hosted skills registry, enterprise skills server, `SKILL.md`, air-gapped, on-prem, supply chain security.
+
+---
+
+## The confidence stack
+
+kungfu is part of a family of open-source tools for shipping Agent Skills you can trust. Each answers one question:
+
+| Question | Tool | |
+|---|---|---|
+| Does the skill fire? | **[pruf](https://pruf.claudeskillspro.com)** | validation & tracing for `SKILL.md` |
+| Is it safe? Can I self-host? | **[kungfu](https://kungfu.claudeskillspro.com)** | security scanning + private skills server |
+| Which model should run it? | **[serum](https://serum.claudeskillspro.com)** | behavioral LLM testing & AQ scoring |
+| Does it produce good output? | **[ClaudeSkillPro](https://www.claudeskillspro.com/benchmarks)** | curated skill evals & benchmarks |
+
+kungfu's slot: **Safe + self-host.**
 
 ---
 
@@ -20,15 +38,36 @@ The Agent Skills ecosystem has a critical security gap. Skills can contain:
 **KungFu fills this gap with security-first skill management.**
 
 ```
-CREATE  ──►  SCAN  ──►  PUBLISH  ──►  DISCOVER  ──►  RATE
-   │           │                                       │
-   │      SECURITY                                     │
-   └────────────── ITERATE BASED ON FEEDBACK ◄────────┘
+CREATE  ──►  SCAN  ──►  TEST  ──►  PUBLISH  ──►  DISCOVER  ──►  RATE
+   │          │                                                  │
+   │      SECURITY                                               │
+   └───────────────── ITERATE BASED ON FEEDBACK ◄──────────────┘
 ```
 
 ---
 
 ## Quick Start
+
+Run without installing via npm:
+
+```bash
+# Security-scan a skill (static analysis; add --deep for LLM analysis)
+npx @claudeskillspro/kungfu scan ./my-skill
+
+# Local, offline, deterministic snapshot tests
+npx @claudeskillspro/kungfu test ./my-skill --input '{"message": "hello"}'
+
+# Run your own private, scan-gated skills server
+npx @claudeskillspro/kungfu serve --skills-dir ./skills --port 8400
+```
+
+Or install the single binary from source:
+
+```bash
+cargo install kungfu
+```
+
+Then the full workflow:
 
 ```bash
 # Create a new skill
@@ -44,7 +83,7 @@ kungfu validate my-skill
 # Test locally
 kungfu test my-skill --input '{"message": "hello"}'
 
-# Publish to registry
+# Publish to registry (validates + scans first)
 kungfu publish my-skill --repo owner/repo
 
 # Install from registry
@@ -186,6 +225,14 @@ kungfu show pdf-processor --full  # Include SKILL.md content
 ---
 
 ## Enterprise Features
+
+Because kungfu is self-hosted and single-binary, it fits the environments enterprises actually run in:
+
+- **Air-gapped / on-prem**: scan, test, and serve skills with no outbound calls — the static scanner and `kungfu test` are fully offline and deterministic.
+- **Procurement & vendor review**: gate third-party skills through a security scan before they enter your registry; block on critical findings with `--scan-strict`.
+- **Audit & compliance**: every install, scan, and publish is recorded in a queryable audit log (JSON-exportable).
+- **SSO & access control via self-host**: run the server behind your own API key, TLS, and identity/proxy layer instead of a shared cloud registry.
+- **Supply-chain safety**: private registries mean skills never leave your firewall, and scan-gated publishing keeps unvetted skills out.
 
 ### Audit Logging
 
@@ -377,6 +424,16 @@ cargo build --release
 
 ---
 
+## Links
+
+- **Micro-site**: [kungfu.claudeskillspro.com](https://kungfu.claudeskillspro.com)
+- **Documentation**: [docs/](docs/) · [Agent Skills Spec compliance](docs/agent-skills-spec/README.md)
+- **ClaudeSkillPro marketplace & benchmarks**: [www.claudeskillspro.com/benchmarks](https://www.claudeskillspro.com/benchmarks)
+- **Sibling tools**: [pruf](https://pruf.claudeskillspro.com) (skill validation & tracing) · [serum](https://serum.claudeskillspro.com) (behavioral LLM testing)
+- **Source**: [github.com/claudeskillspro/kungfu](https://github.com/claudeskillspro/kungfu)
+
+---
+
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).

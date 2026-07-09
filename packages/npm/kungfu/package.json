@@ -1,0 +1,37 @@
+{
+  "name": "@claudeskillspro/kungfu",
+  "version": "0.1.0",
+  "description": "Agent Skills, secured — self-hosted, security-scanning skills server & registry. Scan, test, publish, and serve SKILL.md behind your firewall.",
+  "keywords": ["skills", "security", "scanner", "claude", "agent-skills", "self-hosted", "cli"],
+  "homepage": "https://kungfu.claudeskillspro.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/claudeskillspro/kungfu.git"
+  },
+  "license": "MIT",
+  "author": "ClaudeSkillPro <contact@claudeskillspro.com>",
+  "bin": {
+    "kungfu": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "optionalDependencies": {
+    "@claudeskillspro/kungfu-linux-x64": "0.1.0",
+    "@claudeskillspro/kungfu-linux-arm64": "0.1.0",
+    "@claudeskillspro/kungfu-darwin-x64": "0.1.0",
+    "@claudeskillspro/kungfu-darwin-arm64": "0.1.0",
+    "@claudeskillspro/kungfu-win32-x64": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
