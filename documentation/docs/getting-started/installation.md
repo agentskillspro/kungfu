@@ -8,7 +8,7 @@ This guide covers installing the KungFu runtime on your system.
 
     ```bash
     # Clone and install
-    git clone https://github.com/openskills/kungfu
+    git clone https://github.com/claudeskillspro/kungfu
     cd kungfu
     ./install.sh
 
@@ -37,7 +37,7 @@ This guide covers installing the KungFu runtime on your system.
 
     ```powershell
     # Clone repository
-    git clone https://github.com/openskills/kungfu
+    git clone https://github.com/claudeskillspro/kungfu
     cd kungfu
 
     # Build Web UI
@@ -67,7 +67,7 @@ For manual builds or development:
 
 ```bash
 # Clone the repository
-git clone https://github.com/openskills/kungfu
+git clone https://github.com/claudeskillspro/kungfu
 cd kungfu
 
 # Build the Web UI (embedded into the binary)

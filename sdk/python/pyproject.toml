@@ -14,7 +14,7 @@ dependencies = [
 development = ["pytest>=8.0"]
 
 [project.urls]
-Homepage = "https://github.com/openskills"
+Homepage = "https://kungfu.claudeskillspro.com"
 
 [tool.setuptools.packages.find]
 where = ["."]

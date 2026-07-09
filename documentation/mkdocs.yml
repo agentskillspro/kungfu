@@ -1,7 +1,7 @@
 site_name: KungFu Documentation
 site_description: Build, share, and run Claude-compatible skills across any LLM provider
 site_url: https://kungfu.dev
-repo_url: https://github.com/openskills/kungfu
+repo_url: https://github.com/claudeskillspro/kungfu
 repo_name: kungfu/kungfu
 
 theme:
@@ -87,4 +87,4 @@ plugins:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/openskills/kungfu
+      link: https://github.com/claudeskillspro/kungfu

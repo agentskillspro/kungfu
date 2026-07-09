@@ -49,7 +49,7 @@ async function confirmDelete() {
   <div>
     <div class="mb-6">
       <h1 class="text-2xl font-bold" style="color: var(--text-primary);">Skills</h1>
-      <p class="mt-1 text-sm" style="color: var(--text-muted);">Manage and test your OpenSkills</p>
+      <p class="mt-1 text-sm" style="color: var(--text-muted);">Manage and test your skills</p>
     </div>
 
     <!-- Loading state -->
