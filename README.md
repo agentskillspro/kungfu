@@ -64,7 +64,7 @@ npx @claudeskillspro/kungfu serve --skills-dir ./skills --port 8400
 Or install the single binary from source:
 
 ```bash
-cargo install kungfu
+cargo install kungfu-skills   # the binary is still `kungfu`
 ```
 
 Then the full workflow:

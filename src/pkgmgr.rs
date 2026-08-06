@@ -17,9 +17,19 @@ use std::path::{Path, PathBuf};
 use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig, RegistryType};
 use crate::error::{Error, Result};
 
-/// Default registry URL
+/// Registry URL used when one is configured but not named.
+///
+/// This used to be `https://skills.sh` — a catalogue we do not operate — which
+/// meant a fresh install of kungfu searched and installed somebody else's index
+/// by default, and sent every query there. kungfu is the self-hosted server, so
+/// there is no public default any more: set `KUNGFU_REGISTRY` or a
+/// `[[registry]]` entry.
+///
+/// Note the ClaudeSkillPro API is not a drop-in value here — it speaks
+/// `/v1/marketplace/search`, not the `/api/search` shape `RegistryType::SkillsSh`
+/// assumes. Use the `claudeskillspro` CLI for the public marketplace.
 #[allow(dead_code)] // default used once registry-sync lands
-pub const DEFAULT_REGISTRY: &str = "https://skills.sh";
+pub const DEFAULT_REGISTRY: &str = "";
 
 /// Parsed skill reference with optional registry prefix
 /// Supports formats like "skill-name" or "registry:skill-name"

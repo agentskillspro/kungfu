@@ -1,5 +1,9 @@
 [package]
-name = "kungfu"
+# The crate is `kungfu-skills`, not `kungfu`: that name on crates.io belongs to
+# an unrelated DNS hijacking/proxy tool (v0.2.3, ~24k downloads). The README and
+# the micro-site used to say `cargo install kungfu`, which installed that other
+# project. The [[bin]] below keeps the command itself `kungfu`.
+name = "kungfu-skills"
 version = "0.1.0"
 edition = "2021"
 authors = ["KungFu Contributors"]
@@ -10,6 +14,12 @@ repository = "https://github.com/claudeskillspro/kungfu"
 readme = "README.md"
 keywords = ["skills", "security", "scanner", "claude", "sandbox"]
 categories = ["command-line-utilities", "wasm", "web-programming"]
+
+[[bin]]
+# The command stays `kungfu` regardless of the crate name, so nothing a user
+# types changes and no existing doc becomes wrong.
+name = "kungfu"
+path = "src/main.rs"
 
 [features]
 default = []

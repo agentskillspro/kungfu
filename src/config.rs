@@ -242,13 +242,31 @@ pub struct RegistryConfig {
 impl Default for RegistryConfig {
     fn default() -> Self {
         Self {
-            name: "skills.sh".to_string(),
-            url: "https://skills.sh".to_string(),
+            // No remote registry by default.
+            //
+            // This used to default to `https://skills.sh` with `enabled: true`,
+            // so a fresh install searched and installed from a third-party
+            // catalogue we do not operate — and sent every user's queries there.
+            // For a tool whose whole positioning is "runs behind your firewall",
+            // that was the wrong default twice over.
+            //
+            // It is off rather than repointed at api.claudeskillspro.com because
+            // the ClaudeSkillPro API speaks a different protocol
+            // (`/v1/marketplace/search`, not `/api/search`) and `RegistryType`
+            // has no variant for it yet. Enabling a URL we cannot actually talk
+            // to would trade a wrong answer for a 404.
+            //
+            // Point it somewhere real with `KUNGFU_REGISTRY`, or a `[[registry]]`
+            // entry in the config — which is how a self-hosted deployment is
+            // meant to be set up anyway. For the public marketplace, use the
+            // `claudeskillspro` CLI.
+            name: "local".to_string(),
+            url: std::env::var("KUNGFU_REGISTRY").unwrap_or_default(),
             priority: 100,
             auth: RegistryAuthType::None,
             auth_key_name: None,
-            enabled: true,
-            registry_type: RegistryType::SkillsSh,
+            enabled: std::env::var("KUNGFU_REGISTRY").is_ok(),
+            registry_type: RegistryType::Standard,
             github_repo: None,
             branch: "main".to_string(),
             last_sync: None,

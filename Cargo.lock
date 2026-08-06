@@ -2210,7 +2210,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kungfu"
+name = "kungfu-skills"
 version = "0.1.0"
 dependencies = [
  "anyhow",
