@@ -187,6 +187,7 @@ pub fn create_test_router(
         .route("/v1/skills/content", get(get_content))
         .route("/v1/skills/validate", post(validate_skill))
         .route("/health", get(health_check))
+        .route("/v1/capabilities", get(capabilities))
         .route("/", get(root))
         .layer(
             CorsLayer::new()
@@ -403,8 +404,13 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     let mut app = Router::new()
         // Protected API v1 routes
         .nest("/v1", api_routes)
-        // Public routes (health check, root)
+        // Public routes (health check, root, capabilities)
         .route("/health", get(health_check))
+        // Registered here rather than inside `api_routes` so it stays outside
+        // the X-API-Key middleware: the `claudeskillspro` CLI probes this before
+        // it has any credentials configured, and it reveals nothing the README
+        // does not.
+        .route("/v1/capabilities", get(capabilities))
         .route("/", get(root));
 
     // Add metrics endpoint if enabled
@@ -557,6 +563,24 @@ async fn health_check() -> Json<HealthResponse> {
         status: "healthy".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+/// GET /v1/capabilities - what this server can do.
+///
+/// The `claudeskillspro` CLI talks to either this server or the ClaudeSkillPro
+/// API, and the two are not equivalent -- this one executes skills, that one
+/// sells them. Rather than infer that from a 404, which is indistinguishable
+/// from a typo or a proxy in the way, the CLI asks.
+///
+/// Unauthenticated on purpose: it is probed before credentials are configured,
+/// and it reveals nothing the README does not.
+async fn capabilities() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "core": "kungfu",
+        "version": env!("CARGO_PKG_VERSION"),
+        // No "purchase": there is nothing to buy on a server you own.
+        "capabilities": ["search", "install", "publish", "execute"],
+    }))
 }
 
 #[derive(Serialize)]
