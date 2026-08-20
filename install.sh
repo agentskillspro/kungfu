@@ -69,11 +69,24 @@ build_webui() {
 build_binary() {
     info "Building kungfu binary (${BUILD_TYPE})..."
 
+    # Embed the web UI only when it was actually built. `embedded-ui` reads
+    # web-ui/dist at COMPILE time, so enabling it after SKIP_WEBUI=true fails the
+    # build outright; leaving it OFF after building the UI is worse in the other
+    # direction — npm runs, dist appears, and the binary still answers
+    # `web_ui_not_bundled` on /ui with nothing to explain the contradiction.
+    FEATURES=()
+    if [ "$SKIP_WEBUI" = "false" ] && [ -d web-ui/dist ]; then
+        FEATURES=(--features embedded-ui)
+        info "Embedding the web UI into the binary"
+    else
+        warn "Building WITHOUT the web UI; /ui will report web_ui_not_bundled"
+    fi
+
     if [ "$BUILD_TYPE" = "release" ]; then
-        cargo build --release
+        cargo build --release "${FEATURES[@]}"
         BINARY_PATH="target/release/kungfu"
     else
-        cargo build
+        cargo build "${FEATURES[@]}"
         BINARY_PATH="target/debug/kungfu"
     fi
 

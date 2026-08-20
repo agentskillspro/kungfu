@@ -33,6 +33,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # `--all-features` turns on `embedded-ui`, whose #[derive(RustEmbed)] reads
+      # web-ui/dist at COMPILE time. dist is a build artefact and is gitignored, so
+      # on a fresh checkout the Rust job fails with "folder ... does not exist" —
+      # an error that names a missing directory rather than a missing build step.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+
+      - name: Build the web UI (required by --all-features)
+        run: npm ci --prefix web-ui && npm run build --prefix web-ui
       - name: Check formatting
         run: cargo fmt --all --check
 
@@ -59,6 +71,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-test-
 
+      # `--all-features` turns on `embedded-ui`, whose #[derive(RustEmbed)] reads
+      # web-ui/dist at COMPILE time. dist is a build artefact and is gitignored, so
+      # on a fresh checkout the Rust job fails with "folder ... does not exist" —
+      # an error that names a missing directory rather than a missing build step.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+
+      - name: Build the web UI (required by --all-features)
+        run: npm ci --prefix web-ui && npm run build --prefix web-ui
       - name: Run tests
         run: cargo test --all-features
 
