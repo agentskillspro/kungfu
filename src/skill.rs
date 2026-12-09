@@ -481,6 +481,33 @@ impl LoadedSkill {
             }
         }
 
+        // The first script is the entrypoint. Make the choice deterministic:
+        // skill.json's execution.command if it names one, then main.*, then
+        // run.*, then alphabetical; hidden files never win.
+        let declared = std::fs::read_to_string(path.join("skill.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["execution"]["command"].as_str().map(str::to_string));
+        scripts.sort_by_key(|s| {
+            let file = s.path.trim_start_matches("scripts/");
+            let stem = file.split('.').next().unwrap_or("");
+            let rank = if declared
+                .as_deref()
+                .is_some_and(|c| c.split_whitespace().any(|w| w.trim_start_matches("./") == s.path))
+            {
+                0
+            } else if file.starts_with('.') {
+                4
+            } else if stem == "main" {
+                1
+            } else if stem == "run" {
+                2
+            } else {
+                3
+            };
+            (rank, file.to_string())
+        });
+
         // Remove duplicates from dependencies
         all_dependencies.sort();
         all_dependencies.dedup();
@@ -828,4 +855,39 @@ fn detect_dependencies(path: &Path, script_type: &ScriptType) -> Vec<String> {
     let mut result: Vec<_> = deps.into_iter().collect();
     result.sort();
     result
+}
+
+#[cfg(test)]
+mod entrypoint_tests {
+    use super::*;
+
+    fn skill_with(files: &[&str], skill_json: Option<&str>) -> (LoadedSkill, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("SKILL.md"),
+            "---\nname: e\ndescription: d\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("scripts")).unwrap();
+        for f in files {
+            std::fs::write(dir.path().join("scripts").join(f), "echo hi\n").unwrap();
+        }
+        if let Some(j) = skill_json {
+            std::fs::write(dir.path().join("skill.json"), j).unwrap();
+        }
+        (LoadedSkill::from_dir(dir.path()).unwrap(), dir)
+    }
+
+    #[test]
+    fn entrypoint_is_deterministic() {
+        let (s, _d) = skill_with(&["zeta.sh", ".hidden.sh", "helper.py", "main.py"], None);
+        assert_eq!(s.scripts[0].path, "scripts/main.py");
+        let (s, _d) = skill_with(&["b.sh", "a.sh", ".z.sh"], None);
+        assert_eq!(s.scripts[0].path, "scripts/a.sh");
+        let (s, _d) = skill_with(
+            &["main.py", "tool.sh"],
+            Some(r#"{"execution": {"type": "script", "command": "scripts/tool.sh"}}"#),
+        );
+        assert_eq!(s.scripts[0].path, "scripts/tool.sh");
+    }
 }
