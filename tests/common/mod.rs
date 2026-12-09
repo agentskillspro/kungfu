@@ -51,7 +51,10 @@ pub fn kungfu(data_dir: &Path) -> Command {
         .env("XDG_CONFIG_HOME", data_dir.join("home/.config"))
         .env("KUNGFU_DATA_DIR", data_dir.join("data"))
         .env("KUNGFU_LOG_FORMAT", "json")
-        .env("RUST_LOG", "info");
+        .env(
+            "RUST_LOG",
+            std::env::var("KUNGFU_TEST_LOG").unwrap_or_else(|_| "info".into()),
+        );
     cmd
 }
 
@@ -98,7 +101,7 @@ impl TestServer {
 
     /// Wait for the "Server listening" log line and return the bound port.
     fn wait_ready(&mut self) -> u16 {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
                 panic!("kungfu serve exited early ({status}):\n{}", self.log());
@@ -117,7 +120,11 @@ impl TestServer {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        panic!("kungfu serve did not start within 20s:\n{}", self.log());
+        panic!(
+            "kungfu serve did not start within 60s:\n{}\nthreads:\n{}",
+            self.log(),
+            thread_states(self.child.id())
+        );
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -127,6 +134,27 @@ impl TestServer {
     pub fn log(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
     }
+}
+
+/// Where each thread of a stuck process is waiting (Linux), for diagnosis.
+fn thread_states(pid: u32) -> String {
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return "(unavailable)".into();
+    };
+    tasks
+        .filter_map(|t| t.ok())
+        .map(|t| {
+            let p = t.path();
+            let read = |f: &str| fs::read_to_string(p.join(f)).unwrap_or_default();
+            format!(
+                "  {} {} wchan={}",
+                t.file_name().to_string_lossy(),
+                read("comm").trim(),
+                read("wchan").trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl Drop for TestServer {

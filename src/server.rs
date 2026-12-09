@@ -310,6 +310,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     })?;
     info!(path = %data_dir.display(), "Data directory");
 
+    tracing::debug!("startup: version store");
     let versions = match VersionManager::new(&data_dir) {
         Ok(vm) => Some(vm),
         Err(e) => {
@@ -317,6 +318,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
             None
         }
     };
+    tracing::debug!("startup: container store");
     let containers = match ContainerManager::new(&data_dir) {
         Ok(cm) => Some(cm),
         Err(e) => {
@@ -324,6 +326,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
             None
         }
     };
+    tracing::debug!("startup: scan store");
     let scan_store = match ScanStore::new(&data_dir) {
         Ok(ss) => Some(ss),
         Err(e) => {
@@ -353,6 +356,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         scan_store,
     });
 
+    tracing::debug!("startup: installed packages");
     // Serve installed packages too (a skill in the skills directory with the
     // same name takes precedence).
     if let Some(pm) = state.pkgmgr.read().as_ref() {
@@ -581,6 +585,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
             .map_err(|e| Error::Internal(format!("Server error: {}", e)))?;
     } else {
         // Plain HTTP
+        tracing::debug!("startup: binding");
         let listener = TcpListener::bind(addr)
             .await
             .map_err(|e| Error::Config(format!("cannot listen on {}: {}", addr, e)))?;
