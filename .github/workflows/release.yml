@@ -47,6 +47,19 @@ jobs:
           name: web-ui-dist
           path: web-ui/dist
 
+  test:
+    name: Test the tagged commit
+    needs: web-ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-ui-dist
+          path: web-ui/dist
+      - run: cargo test --locked --all-features
+
   build:
     name: Build ${{ matrix.target }}
     needs: web-ui
@@ -103,7 +116,7 @@ jobs:
 
   github-release:
     name: GitHub release
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -131,7 +144,14 @@ jobs:
         with:
           name: web-ui-dist
           path: web-ui/dist
-      - run: cargo publish --locked
+      - name: Only the generated web UI differs from the tagged commit
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain --untracked-files=no)"
+          test -f web-ui/dist/index.html
+      # --allow-dirty because web-ui/dist is generated (and git-ignored) but
+      # must ship in the crate; the step above proves nothing else changed.
+      - run: cargo publish --locked --allow-dirty
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 

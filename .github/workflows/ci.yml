@@ -139,6 +139,14 @@ jobs:
           curl -fsS localhost:8400/ui/ | grep -q '<div id="app">'
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8400/v1/skills)" = 401
           curl -fsS -H 'X-API-Key: ci-key' localhost:8400/v1/skills | grep -q echo-wasm
+      - name: Compose files are valid (base, production, monitoring)
+        run: |
+          echo "KUNGFU_API_KEY=ci" > .env
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          echo "GRAFANA_ADMIN_PASSWORD=ci" >> .env
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config -q
+          rm .env
       - name: Refuses to start without an API key
         run: |
           ! timeout 20 docker run --rm kungfu:ci

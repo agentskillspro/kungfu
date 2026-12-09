@@ -137,7 +137,7 @@ KUNGFU_NO_HOT_RELOAD=true
 
 Ready-made deployments: [`kungfu.service`](https://github.com/agentskillspro/kungfu/blob/main/kungfu.service)
 (systemd, hardened), [`docker-compose.yml`](https://github.com/agentskillspro/kungfu/blob/main/docker-compose.yml)
-(with an optional Prometheus and Grafana profile), and the
+(add [`docker-compose.monitoring.yml`](https://github.com/agentskillspro/kungfu/blob/main/docker-compose.monitoring.yml) for Prometheus and Grafana), and the
 [Kubernetes guide](https://kungfu.agentskillspro.com/guides/deploy-kungfu-on-kubernetes/). Put TLS in front
 with your usual proxy, or use `--tls-cert`/`--tls-key`. `/health` is the liveness check and `/ready` the
 readiness check.

@@ -1,0 +1,30 @@
+# Prometheus + Grafana for kungfu's /metrics.
+#
+#   echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)" >> .env
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#   open http://localhost:3000   (Grafana, user admin)
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on: [kungfu]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+
+volumes:
+  prometheus-data:
+  grafana-data:
