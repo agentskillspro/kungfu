@@ -379,12 +379,13 @@ enum Commands {
         #[arg(default_value = ".")]
         path: PathBuf,
 
-        /// Target GitHub repository (e.g., "owner/repo" or full URL)
-        #[arg(long)]
+        /// Your registry's GitHub repository ("owner/repo")
+        #[arg(long, env = "KUNGFU_PUBLISH_REPO")]
         repo: Option<String>,
 
-        /// Create a fork and PR to the public registry
-        #[arg(long)]
+        /// Open a pull request against --repo (forking it if you can't push)
+        /// instead of pushing directly
+        #[arg(long, requires = "repo")]
         pr: bool,
 
         /// Skip security scan before publishing
@@ -1875,18 +1876,36 @@ async fn publish_skill(
 
     if dry_run {
         println!("Dry run - would publish skill '{}' to:", skill_name);
-        if let Some(r) = repo {
-            println!("  Repository: {}", r);
-        } else if pr {
-            println!("  Public registry via PR");
-        } else {
-            println!("  (no target specified - use --repo or --pr)");
+        match repo {
+            Some(r) if pr => println!("  Pull request to {}", r),
+            Some(r) => println!("  Repository: {}", r),
+            None => println!("  (no target: pass --repo owner/repo)"),
         }
         return Ok(());
     }
 
     // Determine publish target
-    if let Some(target_repo) = repo {
+    if let (Some(target_repo), true) = (repo, pr) {
+        match publish_via_pr(&skill_path, &skill_name, target_repo).await {
+            Ok(()) => {
+                audit::log_publish(
+                    &skill_name,
+                    Some(target_repo),
+                    true,
+                    &format!("Opened PR to {}", target_repo),
+                );
+            }
+            Err(e) => {
+                audit::log_publish(
+                    &skill_name,
+                    Some(target_repo),
+                    false,
+                    &format!("Publish failed: {}", e),
+                );
+                return Err(e);
+            }
+        }
+    } else if let Some(target_repo) = repo {
         // Direct push to specified repository
         match publish_to_repo(&skill_path, &skill_name, target_repo).await {
             Ok(()) => {
@@ -1907,43 +1926,15 @@ async fn publish_skill(
                 return Err(e);
             }
         }
-    } else if pr {
-        // Fork and PR to public registry
-        match publish_via_pr(&skill_path, &skill_name).await {
-            Ok(()) => {
-                audit::log_publish(
-                    &skill_name,
-                    Some("kungfu-public"),
-                    true,
-                    "Published via PR to public registry",
-                );
-            }
-            Err(e) => {
-                audit::log_publish(
-                    &skill_name,
-                    Some("kungfu-public"),
-                    false,
-                    &format!("Publish failed: {}", e),
-                );
-                return Err(e);
-            }
-        }
     } else {
-        // No target specified - show instructions
-        println!("Step 3: Publishing...");
-        println!();
-        println!("No publish target specified. Choose one of:");
-        println!();
-        println!("  1. Publish to your own GitHub repository:");
-        println!("     kungfu publish --repo owner/repo");
-        println!();
-        println!("  2. Submit to the public KungFu registry:");
-        println!("     kungfu publish --pr");
-        println!();
-        println!("  3. Manual publishing:");
-        println!("     - Copy skill directory to your registry's skills/ folder");
-        println!("     - Commit and push the changes");
-        println!("     - Run 'kungfu registry build-index' to update the index");
+        return Err(Error::Config(
+            "no publish target. Pass your registry repository:\n  \
+             kungfu publish --repo owner/repo        (push directly)\n  \
+             kungfu publish --repo owner/repo --pr   (open a pull request)\n\
+             or set KUNGFU_PUBLISH_REPO. To publish without GitHub, copy the skill into \
+             your registry's skills directory and run `kungfu registry build-index`."
+                .into(),
+        ));
     }
 
     Ok(())
@@ -2114,13 +2105,16 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
     Ok(())
 }
 
-/// Publish skill via fork and PR to public registry
-async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
+/// Publish skill via a pull request to the registry repository `upstream`
+async fn publish_via_pr(skill_path: &Path, skill_name: &str, upstream: &str) -> Result<()> {
     use std::process::Command;
 
-    const PUBLIC_REGISTRY: &str = "claudeskillspro/kungfu-registry";
+    let upstream = upstream
+        .trim_start_matches("https://github.com/")
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
 
-    println!("Step 3: Creating PR to public registry...");
+    println!("Step 3: Opening a pull request to {}...", upstream);
     println!();
 
     // Check if gh CLI is available
@@ -2129,8 +2123,8 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     if gh_check.is_err() {
         println!("GitHub CLI (gh) not found. Install it from: https://cli.github.com/");
         println!();
-        println!("Manual steps to submit to the public registry:");
-        println!("  1. Fork https://github.com/{}", PUBLIC_REGISTRY);
+        println!("Manual steps:");
+        println!("  1. Fork https://github.com/{}", upstream);
         println!("  2. Clone your fork");
         println!("  3. Copy your skill to skills/{}", skill_name);
         println!("  4. Commit, push, and open a PR");
@@ -2152,7 +2146,7 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     println!("  Forking registry (if needed)...");
     // Fork may fail if the repo is already forked, which is fine; result ignored.
     let _fork_result = Command::new("gh")
-        .args(["repo", "fork", PUBLIC_REGISTRY, "--clone=false"])
+        .args(["repo", "fork", upstream, "--clone=false"])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to fork: {}", e)))?;
 
@@ -2258,7 +2252,7 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     let pr_result = Command::new("gh")
         .args([
             "pr", "create",
-            "--repo", PUBLIC_REGISTRY,
+            "--repo", upstream,
             "--head", &format!("{}:{}", username, branch_name),
             "--title", &format!("Add skill: {}", skill_name),
             "--body", &format!(
@@ -2291,7 +2285,7 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
         println!("You can manually create a PR at:");
         println!(
             "  https://github.com/{}/compare/main...{}:{}?expand=1",
-            PUBLIC_REGISTRY, username, branch_name
+            upstream, username, branch_name
         );
     }
 
