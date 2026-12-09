@@ -3047,7 +3047,7 @@ Only output the JSON, nothing else."#,
             .build()
             .map_err(|e| Error::Internal(format!("Failed to build message: {}", e)))?
             .into()])
-        .temperature(0.1)
+        .temperature(0.1_f32)
         .build()
         .map_err(|e| Error::Internal(format!("Failed to build request: {}", e)))?;
 
