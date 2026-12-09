@@ -1,8 +1,16 @@
 {
   "name": "@claudeskillspro/kungfu",
   "version": "0.1.0",
-  "description": "Agent Skills, secured — self-hosted, security-scanning skills server & registry. Scan, test, publish, and serve SKILL.md behind your firewall.",
-  "keywords": ["skills", "security", "scanner", "claude", "agent-skills", "self-hosted", "cli"],
+  "description": "Know a skill is safe before your team runs it: scan, sandbox and serve Agent Skills (SKILL.md) on your own servers. Single binary, works offline.",
+  "keywords": [
+    "skills",
+    "security",
+    "scanner",
+    "claude",
+    "agent-skills",
+    "self-hosted",
+    "cli"
+  ],
   "homepage": "https://kungfu.claudeskillspro.com",
   "repository": {
     "type": "git",
@@ -15,7 +23,10 @@
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
     "prepublishOnly": "npm run build"
