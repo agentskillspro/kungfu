@@ -31,6 +31,7 @@ output_schema:
     length:
       type: integer
       description: Length of the message
+version: "1.0.0"
 ---
 
 # Echo Test Skill
