@@ -6,7 +6,7 @@
 - `kungfu serve` in an empty directory creates `./skills` with three working
   examples and prints where the web UI is. The web UI is built into the binary.
 - One-line installs: cargo, npm (`npx`), a verified install script, Docker
-  (`ghcr.io/claudeskillspro/kungfu`) and prebuilt binaries for 5 platforms.
+  (`ghcr.io/agentskillspro/kungfu`) and prebuilt binaries for 5 platforms.
 
 **Scanning**
 - Prompt-injection detection (instruction override, concealment from the user,

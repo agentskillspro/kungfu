@@ -7,12 +7,12 @@ skills Claude and other agents load. It catches malicious skills before they rea
 sandbox, and gives your team one private catalogue. Everything runs on your own servers in a single binary,
 with no account and no cloud service, and it works offline.
 
-[![CI](https://github.com/claudeskillspro/kungfu/actions/workflows/ci.yml/badge.svg)](https://github.com/claudeskillspro/kungfu/actions/workflows/ci.yml)
+[![CI](https://github.com/agentskillspro/kungfu/actions/workflows/ci.yml/badge.svg)](https://github.com/agentskillspro/kungfu/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/kungfu-skills.svg)](https://crates.io/crates/kungfu-skills)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/claudeskillspro/kungfu/blob/main/LICENSE)
-[![Website](https://img.shields.io/badge/site-kungfu.claudeskillspro.com-6E56CF.svg)](https://kungfu.claudeskillspro.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/agentskillspro/kungfu/blob/main/LICENSE)
+[![Website](https://img.shields.io/badge/site-kungfu.agentskillspro.com-6E56CF.svg)](https://kungfu.agentskillspro.com)
 
-![The kungfu web UI showing a security scan with a critical prompt-injection finding](https://kungfu.claudeskillspro.com/screenshots/web-security.webp)
+![The kungfu web UI showing a security scan with a critical prompt-injection finding](https://kungfu.agentskillspro.com/screenshots/web-security.webp)
 
 ## Up in 60 seconds
 
@@ -73,7 +73,7 @@ block to put in its prompt.
 
 | Dashboard | Skill editor | Audit log |
 |---|---|---|
-| ![Dashboard](https://kungfu.claudeskillspro.com/screenshots/web-dashboard.webp) | ![Skill editor](https://kungfu.claudeskillspro.com/screenshots/web-skill-editor.webp) | ![Audit log](https://kungfu.claudeskillspro.com/screenshots/web-audit.webp) |
+| ![Dashboard](https://kungfu.agentskillspro.com/screenshots/web-dashboard.webp) | ![Skill editor](https://kungfu.agentskillspro.com/screenshots/web-skill-editor.webp) | ![Audit log](https://kungfu.agentskillspro.com/screenshots/web-audit.webp) |
 
 There is also a terminal UI (`kungfu tui --mock` runs offline) and a REPL (`kungfu repl <skill>`).
 
@@ -82,10 +82,10 @@ There is also a terminal UI (`kungfu tui --mock` runs offline) and a REPL (`kung
 | | |
 |---|---|
 | **Cargo** | `cargo install kungfu-skills` (the command is `kungfu`) |
-| **npm** | `npx @claudeskillspro/kungfu serve` |
-| **Script** | `curl -fsSL https://raw.githubusercontent.com/claudeskillspro/kungfu/main/install.sh \| sh` |
-| **Docker** | `docker run -p 8400:8400 -e KUNGFU_API_KEY=change-me ghcr.io/claudeskillspro/kungfu` |
-| **Binaries** | Linux, macOS (Intel and Apple silicon) and Windows on [GitHub Releases](https://github.com/claudeskillspro/kungfu/releases), with `SHA256SUMS` |
+| **npm** | `npx @agentskillspro/kungfu serve` |
+| **Script** | `curl -fsSL https://raw.githubusercontent.com/agentskillspro/kungfu/main/install.sh \| sh` |
+| **Docker** | `docker run -p 8400:8400 -e KUNGFU_API_KEY=change-me ghcr.io/agentskillspro/kungfu` |
+| **Binaries** | Linux, macOS (Intel and Apple silicon) and Windows on [GitHub Releases](https://github.com/agentskillspro/kungfu/releases), with `SHA256SUMS` |
 
 The install script verifies the checksum and installs to `~/.local/bin` without sudo. Set `KUNGFU_BASE_URL`
 to install from an internal mirror.
@@ -125,10 +125,10 @@ KUNGFU_METRICS=true              # Prometheus at /metrics
 KUNGFU_NO_HOT_RELOAD=true
 ```
 
-Ready-made deployments: [`kungfu.service`](https://github.com/claudeskillspro/kungfu/blob/main/kungfu.service)
-(systemd, hardened), [`docker-compose.yml`](https://github.com/claudeskillspro/kungfu/blob/main/docker-compose.yml)
+Ready-made deployments: [`kungfu.service`](https://github.com/agentskillspro/kungfu/blob/main/kungfu.service)
+(systemd, hardened), [`docker-compose.yml`](https://github.com/agentskillspro/kungfu/blob/main/docker-compose.yml)
 (with an optional Prometheus and Grafana profile), and the
-[Kubernetes guide](https://kungfu.claudeskillspro.com/guides/deploy-kungfu-on-kubernetes/). Put TLS in front
+[Kubernetes guide](https://kungfu.agentskillspro.com/guides/deploy-kungfu-on-kubernetes/). Put TLS in front
 with your usual proxy, or use `--tls-cert`/`--tls-key`. `/health` is the liveness check and `/ready` the
 readiness check.
 
@@ -244,9 +244,9 @@ kungfu makes no network calls on its own. There is no telemetry, no update check
 | `GET /v1/audit/recent` | audit log |
 | `GET /health`, `GET /ready`, `GET /v1/capabilities`, `GET /metrics` | probes, which need no key |
 
-The [`claudeskillspro`](https://www.claudeskillspro.com) CLI can use a kungfu server as its on-prem backend,
+The [`claudeskillspro`](https://www.agentskillspro.com) CLI can use a kungfu server as its on-prem backend,
 so a team can search, install and run its own skills with the same commands it uses for the public
-marketplace. kungfu never needs that CLI or any ClaudeSkillPro service.
+marketplace. kungfu never needs that CLI or any AgentSkillsPro service.
 
 ## Development
 
@@ -257,8 +257,8 @@ cargo run -- serve
 ```
 
 A fresh clone builds without the web UI. In that case `/ui` explains how to add it. See
-[ROADMAP.md](https://github.com/claudeskillspro/kungfu/blob/main/ROADMAP.md) for what's planned and
-[CHANGELOG.md](https://github.com/claudeskillspro/kungfu/blob/main/CHANGELOG.md) for what's shipped.
+[ROADMAP.md](https://github.com/agentskillspro/kungfu/blob/main/ROADMAP.md) for what's planned and
+[CHANGELOG.md](https://github.com/agentskillspro/kungfu/blob/main/CHANGELOG.md) for what's shipped.
 
 ## License
 

@@ -13,7 +13,7 @@
 
 [Unit]
 Description=kungfu Agent Skills server
-Documentation=https://kungfu.claudeskillspro.com/docs/self-hosting/
+Documentation=https://kungfu.agentskillspro.com/docs/self-hosting/
 After=network-online.target
 Wants=network-online.target
 

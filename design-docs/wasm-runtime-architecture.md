@@ -128,7 +128,7 @@ Developers running the KungFu runtime on their laptop for local development and 
 ### Deployment Model
 ```bash
 # Download single binary
-curl -L https://github.com/claudeskillspro/kungfu/releases/latest/download/kungfu-linux -o kungfu
+curl -L https://github.com/agentskillspro/kungfu/releases/latest/download/kungfu-linux -o kungfu
 chmod +x kungfu
 
 # Run local server

@@ -683,7 +683,7 @@ async fn health_check() -> Json<HealthResponse> {
 
 /// GET /v1/capabilities - what this server can do.
 ///
-/// The `claudeskillspro` CLI talks to either this server or the ClaudeSkillPro
+/// The `claudeskillspro` CLI talks to either this server or the AgentSkillsPro
 /// API, and the two are not equivalent -- this one executes skills, that one
 /// sells them. Rather than infer that from a 404, which is indistinguishable
 /// from a typo or a proxy in the way, the CLI asks.

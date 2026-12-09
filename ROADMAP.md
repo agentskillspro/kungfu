@@ -10,5 +10,5 @@ Not in 0.1.0, planned next. Nothing here is available yet.
   the Kubernetes guide on the website).
 - **Shared scanner library.** Publish the scanner as a library crate so other
   tools can use exactly the same rules.
-- **Optional ClaudeSkillPro registry connector.** Install from the public
+- **Optional AgentSkillsPro registry connector.** Install from the public
   marketplace through the same `kungfu install` flow, when you choose to.

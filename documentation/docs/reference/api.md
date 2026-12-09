@@ -287,7 +287,7 @@ GET /v1/packages/search?q={query}&verified_only={true|false}
       "name": "pdf-processor",
       "version": "1.2.0",
       "description": "Process PDF documents",
-      "author": "claudeskillspro",
+      "author": "agentskillspro",
       "downloads": 1500,
       "verified": true,
       "tags": ["pdf", "document"],
@@ -315,7 +315,7 @@ GET /v1/packages/installed
       "version": "1.0.0",
       "installed_at": "2025-01-15T10:30:00Z",
       "pinned": false,
-      "source_registry": "claudeskillspro"
+      "source_registry": "agentskillspro"
     }
   ]
 }
@@ -474,8 +474,8 @@ GET /v1/registries
 {
   "registries": [
     {
-      "name": "claudeskillspro",
-      "url": "https://raw.githubusercontent.com/claudeskillspro/kungfu-registry/main",
+      "name": "agentskillspro",
+      "url": "https://raw.githubusercontent.com/agentskillspro/kungfu-registry/main",
       "registry_type": "github",
       "enabled": true,
       "priority": 100,

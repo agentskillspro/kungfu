@@ -185,7 +185,7 @@ const SAFE_DOMAINS: &[&str] = &[
 
 /// Get dangerous patterns to check.
 ///
-/// The micro-site playground (kungfu-claudeskillspro-com `src/lib/scanner.ts`)
+/// The micro-site playground (kungfu-agentskillspro-com `src/lib/scanner.ts`)
 /// ports this table verbatim; `tests/fixtures/scan` keeps the two in step.
 fn get_dangerous_patterns() -> Vec<DangerousPattern> {
     use IssueCategory as C;

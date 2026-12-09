@@ -24,7 +24,7 @@ function getBinaryPath(): string {
     process.exit(1);
   }
 
-  const packageName = `@claudeskillspro/kungfu-${platform}-${arch}`;
+  const packageName = `@agentskillspro/kungfu-${platform}-${arch}`;
   const binaryName = process.platform === "win32" ? "kungfu.exe" : "kungfu";
 
   const packagePath = resolvePackage(packageName);
@@ -42,7 +42,7 @@ function getBinaryPath(): string {
   }
 
   console.error(`kungfu binary not found for ${platform}-${arch}.`);
-  console.error("Try reinstalling:  npm uninstall @claudeskillspro/kungfu && npm install @claudeskillspro/kungfu");
+  console.error("Try reinstalling:  npm uninstall @agentskillspro/kungfu && npm install @agentskillspro/kungfu");
   console.error("Or install via cargo:  cargo install kungfu-skills");
   process.exit(1);
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install kungfu — a self-hosted server and scanner for Agent Skills.
 #
-#   curl -fsSL https://raw.githubusercontent.com/claudeskillspro/kungfu/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/agentskillspro/kungfu/main/install.sh | sh
 #
 # Downloads the release binary for this machine, verifies it against the
 # release's SHA256SUMS, and installs it to ~/.local/bin (no sudo needed).
@@ -13,7 +13,7 @@
 #                                         (a directory holding the release files)
 set -eu
 
-REPO="claudeskillspro/kungfu"
+REPO="agentskillspro/kungfu"
 VERSION="${KUNGFU_VERSION:-latest}"
 BIN_DIR="${KUNGFU_BIN_DIR:-$HOME/.local/bin}"
 BASE_URL="${KUNGFU_BASE_URL:-}"

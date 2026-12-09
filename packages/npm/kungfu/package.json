@@ -1,5 +1,5 @@
 {
-  "name": "@claudeskillspro/kungfu",
+  "name": "@agentskillspro/kungfu",
   "version": "0.1.0",
   "description": "Know a skill is safe before your team runs it: scan, sandbox and serve Agent Skills (SKILL.md) on your own servers. Single binary, works offline.",
   "keywords": [
@@ -11,13 +11,13 @@
     "self-hosted",
     "cli"
   ],
-  "homepage": "https://kungfu.claudeskillspro.com",
+  "homepage": "https://kungfu.agentskillspro.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/claudeskillspro/kungfu.git"
+    "url": "https://github.com/agentskillspro/kungfu.git"
   },
   "license": "MIT",
-  "author": "ClaudeSkillPro <contact@claudeskillspro.com>",
+  "author": "AgentSkillsPro <contact@agentskillspro.com>",
   "bin": {
     "kungfu": "dist/index.js"
   },
@@ -32,11 +32,11 @@
     "prepublishOnly": "npm run build"
   },
   "optionalDependencies": {
-    "@claudeskillspro/kungfu-linux-x64": "0.1.0",
-    "@claudeskillspro/kungfu-linux-arm64": "0.1.0",
-    "@claudeskillspro/kungfu-darwin-x64": "0.1.0",
-    "@claudeskillspro/kungfu-darwin-arm64": "0.1.0",
-    "@claudeskillspro/kungfu-win32-x64": "0.1.0"
+    "@agentskillspro/kungfu-linux-x64": "0.1.0",
+    "@agentskillspro/kungfu-linux-arm64": "0.1.0",
+    "@agentskillspro/kungfu-darwin-x64": "0.1.0",
+    "@agentskillspro/kungfu-darwin-arm64": "0.1.0",
+    "@agentskillspro/kungfu-win32-x64": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

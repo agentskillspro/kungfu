@@ -425,8 +425,8 @@ impl Default for RegistryConfig {
             // For a tool whose whole positioning is "runs behind your firewall",
             // that was the wrong default twice over.
             //
-            // It is off rather than repointed at api.claudeskillspro.com because
-            // the ClaudeSkillPro API speaks a different protocol
+            // It is off rather than repointed at api.agentskillspro.com because
+            // the AgentSkillsPro API speaks a different protocol
             // (`/v1/marketplace/search`, not `/api/search`) and `RegistryType`
             // has no variant for it yet. Enabling a URL we cannot actually talk
             // to would trade a wrong answer for a 404.

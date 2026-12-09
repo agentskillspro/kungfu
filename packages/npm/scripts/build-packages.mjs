@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Turn release archives into npm packages:
-//   @claudeskillspro/kungfu-<platform>-<arch>   one binary each (os/cpu gated)
-//   @claudeskillspro/kungfu                     the `kungfu` launcher
+//   @agentskillspro/kungfu-<platform>-<arch>   one binary each (os/cpu gated)
+//   @agentskillspro/kungfu                     the `kungfu` launcher
 //
 // node build-packages.mjs --version 0.1.0 --bins <dir with kungfu-<target>.tar.gz|zip> --out <dir>
 
@@ -53,7 +53,7 @@ for (const [target, { os, cpu }] of Object.entries(TARGETS)) {
   if (isWin) execFileSync("unzip", ["-q", archive, "-d", work]);
   else execFileSync("tar", ["-xzf", archive, "-C", work]);
 
-  const name = `@claudeskillspro/kungfu-${os}-${cpu}`;
+  const name = `@agentskillspro/kungfu-${os}-${cpu}`;
   const dir = join(out, `kungfu-${os}-${cpu}`);
   const exe = isWin ? "kungfu.exe" : "kungfu";
   mkdirSync(join(dir, "bin"), { recursive: true });
@@ -66,7 +66,7 @@ for (const [target, { os, cpu }] of Object.entries(TARGETS)) {
       {
         name,
         ...common,
-        description: `The kungfu binary for ${os}-${cpu}. Install @claudeskillspro/kungfu instead.`,
+        description: `The kungfu binary for ${os}-${cpu}. Install @agentskillspro/kungfu instead.`,
         os: [os],
         cpu: [cpu],
         files: ["bin", "LICENSE"],
@@ -97,4 +97,4 @@ writeFileSync(join(wrapperOut, "package.json"), JSON.stringify(pkg, null, 2) + "
 execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=optional"], { cwd: wrapperOut, stdio: "inherit" });
 execFileSync("npm", ["run", "build"], { cwd: wrapperOut, stdio: "inherit" });
 rmSync(join(wrapperOut, "node_modules"), { recursive: true, force: true });
-console.log(`built @claudeskillspro/kungfu@${version}`);
+console.log(`built @agentskillspro/kungfu@${version}`);

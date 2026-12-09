@@ -10,7 +10,7 @@
 services:
   kungfu:
     build: .
-    image: ghcr.io/claudeskillspro/kungfu:latest
+    image: ghcr.io/agentskillspro/kungfu:latest
     ports:
       - "8400:8400"
     environment:

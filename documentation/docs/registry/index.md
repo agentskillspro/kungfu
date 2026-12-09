@@ -37,11 +37,11 @@ A registry is a repository that hosts skill packages. It provides:
 
 ## Public Registry
 
-The official public registry at [kungfu/kungfu-registry](https://github.com/claudeskillspro/kungfu-registry):
+The official public registry at [kungfu/kungfu-registry](https://github.com/agentskillspro/kungfu-registry):
 
 | Resource | URL |
 |----------|-----|
-| Repository | `github.com/claudeskillspro/kungfu-registry` |
+| Repository | `github.com/agentskillspro/kungfu-registry` |
 | Index | `raw.githubusercontent.com/.../index.db` |
 | Skills | `raw.githubusercontent.com/.../skills/{name}/` |
 

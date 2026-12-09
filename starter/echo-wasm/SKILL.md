@@ -9,4 +9,4 @@ Send `{"message": "hello"}` and get `{"echoed": "hello", "length": 5}` back.
 
 This skill is WebAssembly: it runs inside kungfu's sandbox with a CPU budget,
 a memory cap and a time limit, and it has no file system or network access.
-Source: https://github.com/claudeskillspro/kungfu/tree/main/skills/echo-wasm
+Source: https://github.com/agentskillspro/kungfu/tree/main/skills/echo-wasm

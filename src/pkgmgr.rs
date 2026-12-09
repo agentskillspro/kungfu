@@ -28,7 +28,7 @@ use crate::error::{Error, Result};
 /// there is no public default any more: set `KUNGFU_REGISTRY` or a
 /// `[[registry]]` entry.
 ///
-/// Note the ClaudeSkillPro API is not a drop-in value here — it speaks
+/// Note the AgentSkillsPro API is not a drop-in value here — it speaks
 /// `/v1/marketplace/search`, not the `/api/search` shape `RegistryType::SkillsSh`
 /// assumes. Use the `claudeskillspro` CLI for the public marketplace.
 #[allow(dead_code)] // default used once registry-sync lands

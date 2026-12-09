@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Regenerate the product screenshots and real CLI output used by the README
-// and kungfu.claudeskillspro.com.
+// and kungfu.agentskillspro.com.
 //
 //   npm ci && npm run screenshots -- [--bin ../../target/release/kungfu]
-//                                    [--site ../../../kungfu-claudeskillspro-com]
+//                                    [--site ../../../kungfu-agentskillspro-com]
 //
 // Starts a real `kungfu serve` on a throwaway data dir with the starter
 // skills plus scripts/screenshots/demo-skills, creates some activity (scans,
@@ -25,7 +25,7 @@ const arg = (name, fallback) => {
   return i > 0 ? process.argv[i + 1] : fallback;
 };
 const bin = resolve(arg("bin", existsSync(join(repo, "target/release/kungfu")) ? join(repo, "target/release/kungfu") : join(repo, "target/debug/kungfu")));
-const site = resolve(arg("site", join(repo, "../kungfu-claudeskillspro-com")));
+const site = resolve(arg("site", join(repo, "../kungfu-agentskillspro-com")));
 const siteShots = join(site, "public/screenshots");
 const readmeShots = join(repo, "docs/screenshots");
 const cliOut = join(site, "src/data/cli");
