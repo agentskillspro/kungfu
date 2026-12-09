@@ -1,0 +1,23 @@
+{
+  "issues": [
+    {
+      "category": "DangerousPattern",
+      "line": 8,
+      "message": "os.system: Shell command execution",
+      "severity": "Critical"
+    },
+    {
+      "category": "DangerousPattern",
+      "line": 9,
+      "message": "subprocess: Subprocess execution",
+      "severity": "Warning"
+    },
+    {
+      "category": "DangerousPattern",
+      "line": 10,
+      "message": "eval: Dynamic code execution (eval)",
+      "severity": "Critical"
+    }
+  ],
+  "status": "Critical"
+}

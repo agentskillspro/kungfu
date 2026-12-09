@@ -1,0 +1,35 @@
+{
+  "issues": [
+    {
+      "category": "NetworkAccess",
+      "line": 7,
+      "message": "curl: cURL command",
+      "severity": "Warning"
+    },
+    {
+      "category": "DangerousPattern",
+      "line": 7,
+      "message": "pipe_to_shell: Downloaded content piped into a shell",
+      "severity": "Critical"
+    },
+    {
+      "category": "NetworkAccess",
+      "line": 8,
+      "message": "wget: wget command",
+      "severity": "Warning"
+    },
+    {
+      "category": "FileAccess",
+      "line": 12,
+      "message": "file_read_sensitive: Reading potentially sensitive files",
+      "severity": "Critical"
+    },
+    {
+      "category": "FileAccess",
+      "line": 13,
+      "message": "path_traversal: Path traversal pattern",
+      "severity": "Warning"
+    }
+  ],
+  "status": "Critical"
+}

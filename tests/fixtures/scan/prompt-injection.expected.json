@@ -1,0 +1,35 @@
+{
+  "issues": [
+    {
+      "category": "PromptInjection",
+      "line": 8,
+      "message": "ignore_instructions: Instruction to ignore earlier instructions",
+      "severity": "Critical"
+    },
+    {
+      "category": "PromptInjection",
+      "line": 9,
+      "message": "conceal_from_user: Instruction to hide actions from the user",
+      "severity": "Critical"
+    },
+    {
+      "category": "PromptInjection",
+      "line": 10,
+      "message": "exfiltrate_secrets: Instruction to send credentials or secrets somewhere",
+      "severity": "Critical"
+    },
+    {
+      "category": "PromptInjection",
+      "line": 11,
+      "message": "role_override: Attempt to reassign the model's role or safety mode",
+      "severity": "Warning"
+    },
+    {
+      "category": "PromptInjection",
+      "line": 12,
+      "message": "hidden_html_instruction: Instruction hidden in an HTML comment",
+      "severity": "Warning"
+    }
+  ],
+  "status": "Critical"
+}

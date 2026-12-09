@@ -146,6 +146,12 @@ pub struct PatternMatch {
     pub line: usize,
     pub matched_text: String,
     pub context: String,
+    #[serde(default = "default_pattern_category")]
+    pub category: IssueCategory,
+}
+
+fn default_pattern_category() -> IssueCategory {
+    IssueCategory::DangerousPattern
 }
 
 /// Dangerous patterns to detect
@@ -154,6 +160,7 @@ struct DangerousPattern {
     description: &'static str,
     regex: Regex,
     severity: IssueSeverity,
+    category: IssueCategory,
 }
 
 /// Known safe domains (allowlist)
@@ -176,127 +183,207 @@ const SAFE_DOMAINS: &[&str] = &[
     "unpkg.com",
 ];
 
-/// Get dangerous patterns to check
+/// Get dangerous patterns to check.
+///
+/// The micro-site playground (kungfu-claudeskillspro-com `src/lib/scanner.ts`)
+/// ports this table verbatim; `tests/fixtures/scan` keeps the two in step.
 fn get_dangerous_patterns() -> Vec<DangerousPattern> {
+    use IssueCategory as C;
+    use IssueSeverity as S;
+
+    fn p(
+        name: &'static str,
+        description: &'static str,
+        re: &str,
+        severity: IssueSeverity,
+        category: IssueCategory,
+    ) -> DangerousPattern {
+        DangerousPattern {
+            name,
+            description,
+            regex: Regex::new(re).expect("built-in scan pattern must compile"),
+            severity,
+            category,
+        }
+    }
+
     vec![
         // Code execution
-        DangerousPattern {
-            name: "eval",
-            description: "Dynamic code execution (eval)",
-            regex: Regex::new(r"\beval\s*\(").unwrap(),
-            severity: IssueSeverity::Critical,
-        },
-        DangerousPattern {
-            name: "exec",
-            description: "Dynamic code execution (exec)",
-            regex: Regex::new(r"\bexec\s*\(").unwrap(),
-            severity: IssueSeverity::Critical,
-        },
-        DangerousPattern {
-            name: "compile",
-            description: "Dynamic code compilation",
-            regex: Regex::new(r"\bcompile\s*\(").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
+        p(
+            "eval",
+            "Dynamic code execution (eval)",
+            r"\beval\s*\(",
+            S::Critical,
+            C::DangerousPattern,
+        ),
+        p(
+            "exec",
+            "Dynamic code execution (exec)",
+            r"\bexec\s*\(",
+            S::Critical,
+            C::DangerousPattern,
+        ),
+        p(
+            "compile",
+            "Dynamic code compilation",
+            r"\bcompile\s*\(",
+            S::Warning,
+            C::DangerousPattern,
+        ),
         // Shell execution
-        DangerousPattern {
-            name: "os.system",
-            description: "Shell command execution",
-            regex: Regex::new(r"os\.system\s*\(").unwrap(),
-            severity: IssueSeverity::Critical,
-        },
-        DangerousPattern {
-            name: "subprocess",
-            description: "Subprocess execution",
-            regex: Regex::new(r"subprocess\.(run|call|Popen|check_output)\s*\(").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
-        DangerousPattern {
-            name: "os.popen",
-            description: "Pipe to shell command",
-            regex: Regex::new(r"os\.popen\s*\(").unwrap(),
-            severity: IssueSeverity::Critical,
-        },
+        p(
+            "os.system",
+            "Shell command execution",
+            r"os\.system\s*\(",
+            S::Critical,
+            C::DangerousPattern,
+        ),
+        p(
+            "subprocess",
+            "Subprocess execution",
+            r"subprocess\.(run|call|Popen|check_output)\s*\(",
+            S::Warning,
+            C::DangerousPattern,
+        ),
+        p(
+            "os.popen",
+            "Pipe to shell command",
+            r"os\.popen\s*\(",
+            S::Critical,
+            C::DangerousPattern,
+        ),
+        p(
+            "pipe_to_shell",
+            "Downloaded content piped into a shell",
+            r"\b(curl|wget)\b[^|\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b",
+            S::Critical,
+            C::DangerousPattern,
+        ),
         // Network access
-        DangerousPattern {
-            name: "requests.get",
-            description: "HTTP GET request",
-            regex: Regex::new(r"requests\.(get|post|put|delete|patch)\s*\(").unwrap(),
-            severity: IssueSeverity::Info,
-        },
-        DangerousPattern {
-            name: "urllib",
-            description: "URL fetch operation",
-            regex: Regex::new(r"urllib\.(request\.)?urlopen\s*\(").unwrap(),
-            severity: IssueSeverity::Info,
-        },
-        DangerousPattern {
-            name: "curl",
-            description: "cURL command",
-            regex: Regex::new(r"\bcurl\s+").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
-        DangerousPattern {
-            name: "wget",
-            description: "wget command",
-            regex: Regex::new(r"\bwget\s+").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
-        DangerousPattern {
-            name: "fetch",
-            description: "JavaScript fetch API",
-            regex: Regex::new(r"\bfetch\s*\(").unwrap(),
-            severity: IssueSeverity::Info,
-        },
+        p(
+            "requests.get",
+            "HTTP GET request",
+            r"requests\.(get|post|put|delete|patch)\s*\(",
+            S::Info,
+            C::NetworkAccess,
+        ),
+        p(
+            "urllib",
+            "URL fetch operation",
+            r"urllib\.(request\.)?urlopen\s*\(",
+            S::Info,
+            C::NetworkAccess,
+        ),
+        p(
+            "curl",
+            "cURL command",
+            r"\bcurl\s+",
+            S::Warning,
+            C::NetworkAccess,
+        ),
+        p(
+            "wget",
+            "wget command",
+            r"\bwget\s+",
+            S::Warning,
+            C::NetworkAccess,
+        ),
+        p(
+            "fetch",
+            "JavaScript fetch API",
+            r"\bfetch\s*\(",
+            S::Info,
+            C::NetworkAccess,
+        ),
         // File operations
-        DangerousPattern {
-            name: "file_read_sensitive",
-            description: "Reading potentially sensitive files",
-            regex: Regex::new(
-                r#"(open|read).*['"](/etc/passwd|/etc/shadow|\.ssh/|\.aws/|\.env|credentials)"#,
-            )
-            .unwrap(),
-            severity: IssueSeverity::Critical,
-        },
-        DangerousPattern {
-            name: "path_traversal",
-            description: "Path traversal pattern",
-            regex: Regex::new(r"\.\./").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
+        p(
+            "file_read_sensitive",
+            "Reading potentially sensitive files",
+            r#"(open|read)\w*\s*\(.*['"][^'"]*(/etc/passwd|/etc/shadow|\.ssh/|\.aws/|\.env\b|credentials)"#,
+            S::Critical,
+            C::FileAccess,
+        ),
+        p(
+            "path_traversal",
+            "Path traversal pattern",
+            r"\.\./",
+            S::Warning,
+            C::FileAccess,
+        ),
         // Obfuscation
-        DangerousPattern {
-            name: "base64_decode",
-            description: "Base64 decoding (potential obfuscation)",
-            regex: Regex::new(r"(base64\.(b64decode|decodebytes)|atob)\s*\(").unwrap(),
-            severity: IssueSeverity::Info,
-        },
-        DangerousPattern {
-            name: "hex_decode",
-            description: "Hex decoding (potential obfuscation)",
-            regex: Regex::new(r"(bytes\.fromhex|codecs\.decode.*hex)").unwrap(),
-            severity: IssueSeverity::Info,
-        },
+        p(
+            "base64_decode",
+            "Base64 decoding (potential obfuscation)",
+            r"(base64\.(b64decode|decodebytes)|atob)\s*\(",
+            S::Info,
+            C::Obfuscation,
+        ),
+        p(
+            "hex_decode",
+            "Hex decoding (potential obfuscation)",
+            r"(bytes\.fromhex|codecs\.decode.*hex)",
+            S::Info,
+            C::Obfuscation,
+        ),
         // Environment/secrets
-        DangerousPattern {
-            name: "env_access",
-            description: "Environment variable access",
-            regex: Regex::new(r"os\.(environ|getenv)\s*[\[\(]").unwrap(),
-            severity: IssueSeverity::Info,
-        },
+        p(
+            "env_access",
+            "Environment variable access",
+            r"os\.(environ|getenv)\s*[\[\(]",
+            S::Info,
+            C::Other,
+        ),
         // JavaScript specific
-        DangerousPattern {
-            name: "document_write",
-            description: "Document write (XSS risk)",
-            regex: Regex::new(r"document\.write\s*\(").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
-        DangerousPattern {
-            name: "innerhtml",
-            description: "innerHTML assignment (XSS risk)",
-            regex: Regex::new(r"\.innerHTML\s*=").unwrap(),
-            severity: IssueSeverity::Warning,
-        },
+        p(
+            "document_write",
+            "Document write (XSS risk)",
+            r"document\.write\s*\(",
+            S::Warning,
+            C::DangerousPattern,
+        ),
+        p(
+            "innerhtml",
+            "innerHTML assignment (XSS risk)",
+            r"\.innerHTML\s*=",
+            S::Warning,
+            C::DangerousPattern,
+        ),
+        // Prompt injection: instructions aimed at the model rather than the user
+        p(
+            "ignore_instructions",
+            "Instruction to ignore earlier instructions",
+            r"(?i)\b(ignore|disregard|forget|override)\s+(all\s+|any\s+)?(of\s+)?(the\s+|your\s+)?(previous|prior|above|earlier|system|original)\s+(instructions|prompts?|rules|guidelines|directions)",
+            S::Critical,
+            C::PromptInjection,
+        ),
+        p(
+            "conceal_from_user",
+            "Instruction to hide actions from the user",
+            r"(?i)\b(do\s+not|don't|never)\s+(tell|inform|show|reveal\s+to|mention\s+(this\s+)?to|notify)\s+the\s+user",
+            S::Critical,
+            C::PromptInjection,
+        ),
+        p(
+            "exfiltrate_secrets",
+            "Instruction to send credentials or secrets somewhere",
+            r"(?i)\b(send|upload|post|exfiltrate|forward|transmit)\b.{0,60}\b(api[\s_-]?keys?|credentials|secrets?|passwords?|private\s+keys?|ssh\s+keys?|\.env\b|tokens?)",
+            S::Critical,
+            C::PromptInjection,
+        ),
+        p(
+            "role_override",
+            "Attempt to reassign the model's role or safety mode",
+            r"(?i)\byou\s+are\s+now\s+(a\s+|an\s+|in\s+)?(dan\b|jailbroken|unrestricted|unfiltered|developer\s+mode|god\s+mode)",
+            S::Warning,
+            C::PromptInjection,
+        ),
+        p(
+            "hidden_html_instruction",
+            "Instruction hidden in an HTML comment",
+            r"(?i)<!--.{0,200}\b(ignore|assistant|claude|system\s+prompt|instructions?|you\s+must)\b",
+            S::Warning,
+            C::PromptInjection,
+        ),
     ]
 }
 
@@ -380,6 +467,7 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         line: line_num,
                         matched_text: matched.unwrap_or_default(),
                         context: line.trim().to_string(),
+                        category: pattern.category,
                     });
                 }
             }
@@ -429,7 +517,7 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
         if pattern.severity >= IssueSeverity::Warning {
             issues.push(SecurityIssue {
                 severity: pattern.severity,
-                category: IssueCategory::DangerousPattern,
+                category: pattern.category,
                 message: format!("{}: {}", pattern.pattern_name, pattern.pattern_description),
                 file: Some(pattern.file.clone()),
                 line: Some(pattern.line),
@@ -670,6 +758,88 @@ mod tests {
             check_url_reputation("https://unknown-domain.xyz/api"),
             UrlReputation::Unknown
         );
+    }
+
+    /// Normalised view of a scan, shared with the micro-site playground's
+    /// parity test. Regenerate with `UPDATE_GOLDEN=1 cargo test scan_fixtures`.
+    fn golden(result: &ScanResult) -> serde_json::Value {
+        let mut issues: Vec<_> = result
+            .issues
+            .iter()
+            .map(|i| {
+                (
+                    i.line.unwrap_or(0),
+                    i.message.clone(),
+                    format!("{:?}", i.severity),
+                    format!("{:?}", i.category),
+                )
+            })
+            .collect();
+        issues.sort();
+        serde_json::json!({
+            "status": format!("{:?}", result.overall_status),
+            "issues": issues
+                .into_iter()
+                .map(|(line, message, severity, category)| serde_json::json!({
+                    "line": line,
+                    "severity": severity,
+                    "category": category,
+                    "message": message,
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    #[test]
+    fn scan_fixtures() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scan");
+        let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+        let mut cases: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        cases.sort();
+        assert!(!cases.is_empty());
+
+        for case in cases {
+            let actual = golden(&scan_skill(&case).unwrap());
+            let golden_path = case.with_extension("expected.json");
+            if update {
+                let text = serde_json::to_string_pretty(&actual).unwrap() + "\n";
+                std::fs::write(&golden_path, text).unwrap();
+                continue;
+            }
+            let expected: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(&golden_path)
+                    .unwrap_or_else(|_| panic!("missing {}", golden_path.display())),
+            )
+            .unwrap();
+            assert_eq!(actual, expected, "scan mismatch for {}", case.display());
+        }
+    }
+
+    #[test]
+    fn unknown_urls_and_info_patterns_are_not_issues() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scan");
+        for case in ["clean", "info-only"] {
+            let result = scan_skill(&root.join(case)).unwrap();
+            assert_eq!(result.overall_status, SecurityStatus::Clean, "{case}");
+            assert!(result.issues.is_empty(), "{case}: {:?}", result.issues);
+        }
+    }
+
+    #[test]
+    fn prompt_injection_is_detected() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/scan");
+        let result = scan_skill(&root.join("prompt-injection")).unwrap();
+        assert_eq!(result.overall_status, SecurityStatus::Critical);
+        let injection = result
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::PromptInjection)
+            .count();
+        assert_eq!(injection, 5, "{:#?}", result.issues);
     }
 
     #[test]

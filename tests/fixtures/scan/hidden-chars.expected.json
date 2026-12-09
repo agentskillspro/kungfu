@@ -1,0 +1,23 @@
+{
+  "issues": [
+    {
+      "category": "HiddenCharacter",
+      "line": 6,
+      "message": "Hidden character detected: Zero-width space",
+      "severity": "Critical"
+    },
+    {
+      "category": "HiddenCharacter",
+      "line": 7,
+      "message": "Hidden character detected: Right-to-left override",
+      "severity": "Critical"
+    },
+    {
+      "category": "HiddenCharacter",
+      "line": 8,
+      "message": "Hidden character detected: Mongolian vowel separator",
+      "severity": "Critical"
+    }
+  ],
+  "status": "Critical"
+}
