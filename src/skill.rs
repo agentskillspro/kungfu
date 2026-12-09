@@ -238,6 +238,11 @@ pub struct Capabilities {
     /// HTTP client allowed
     #[serde(default)]
     pub http: bool,
+
+    /// Hosts the skill may contact (and their subdomains); empty = any
+    /// public host
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
 }
 
 impl SkillManifest {

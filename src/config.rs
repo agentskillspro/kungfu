@@ -251,13 +251,18 @@ pub struct RuntimeConfig {
     pub max_fuel: u64,
     /// Default timeout in milliseconds
     pub timeout_ms: u64,
-    /// Network access policy: "none", "outbound", or "full"
+    /// Network ceiling for WASM skills: "none" blocks all skill HTTP;
+    /// "outbound" (default) lets skills that declare network access reach
+    /// public addresses
     pub network_access: String,
     /// Maximum compiled module cache size
     pub cache_size: usize,
     /// Let WASM skills with a network capability reach private, loopback and
     /// link-local addresses (off by default: blocks SSRF to metadata endpoints)
     pub allow_private_network: bool,
+    /// Host environment variables a WASM skill may read via `env_get`, if it
+    /// also lists them in `capabilities.env_vars`. Empty = none.
+    pub env_allowlist: Vec<String>,
 }
 
 impl Default for RuntimeConfig {
@@ -267,9 +272,10 @@ impl Default for RuntimeConfig {
             max_memory_mb: 128,
             max_fuel: 10_000_000,
             timeout_ms: 30_000,
-            network_access: "none".to_string(),
+            network_access: "outbound".to_string(),
             cache_size: 100,
             allow_private_network: false,
+            env_allowlist: Vec::new(),
         }
     }
 }

@@ -61,7 +61,7 @@ impl ChatService {
     /// Create a new chat service
     pub fn new(provider: Box<dyn LlmProvider>, registry: Arc<SkillRegistry>) -> Self {
         // Try to create WASM runtime for skill execution
-        let wasm_runtime = WasmRuntime::new(10).ok();
+        let wasm_runtime = WasmRuntime::new(&crate::config::RuntimeConfig::default()).ok();
 
         Self {
             provider,

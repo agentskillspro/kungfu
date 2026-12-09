@@ -32,7 +32,6 @@ mod scan;
 mod scan_store;
 mod script;
 mod server;
-mod signature;
 mod skill;
 mod tui;
 mod version;
@@ -3222,7 +3221,7 @@ async fn run_skill(
     }
 
     // Create runtime and execute
-    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let wasm_runtime = WasmRuntime::new(&config.runtime)?;
     let limits = ResourceLimits::from_config(&config.runtime);
 
     let start = Instant::now();
@@ -3684,7 +3683,7 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
 
     // Check 1: WASM runtime
     print!("Checking WASM runtime... ");
-    match runtime::WasmRuntime::new(10) {
+    match runtime::WasmRuntime::new(&config::RuntimeConfig::default()) {
         Ok(_) => println!("OK"),
         Err(e) => {
             println!("FAILED");
@@ -4424,7 +4423,7 @@ async fn run_tests(
     );
     println!();
 
-    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let wasm_runtime = WasmRuntime::new(&config.runtime)?;
     let limits = ResourceLimits::from_config(&config.runtime);
 
     let mut passed = 0;
@@ -4550,7 +4549,7 @@ async fn run_benchmark(
     );
     println!();
 
-    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let wasm_runtime = WasmRuntime::new(&config.runtime)?;
     let limits = ResourceLimits::from_config(&config.runtime);
 
     let mut durations: Vec<f64> = Vec::with_capacity(iterations as usize);
@@ -4659,7 +4658,7 @@ async fn run_repl(skill_name: &str, skills_dir: &Path, config: &Config) -> Resul
     println!("Commands: .help, .schema, .clear, .exit");
     println!();
 
-    let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let wasm_runtime = WasmRuntime::new(&config.runtime)?;
     let limits = ResourceLimits::from_config(&config.runtime);
 
     let stdin = std::io::stdin();

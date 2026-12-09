@@ -205,7 +205,7 @@ async fn api_key_auth(
 #[allow(dead_code)]
 pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router> {
     let registry = SkillRegistry::new(skills_dir)?;
-    let runtime = WasmRuntime::new(config.runtime.cache_size)?;
+    let runtime = WasmRuntime::new(&config.runtime)?;
 
     let state = Arc::new(AppState {
         registry,
@@ -263,7 +263,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     };
 
     // Initialize WASM runtime
-    let runtime = WasmRuntime::new(server_config.config.runtime.cache_size)?;
+    let runtime = WasmRuntime::new(&server_config.config.runtime)?;
 
     if server_config.api_key.is_some() {
         info!("API key authentication enabled");
