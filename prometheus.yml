@@ -1,7 +1,7 @@
 # Prometheus configuration for KungFu Runtime
 #
 # This configuration scrapes metrics from the KungFu runtime
-# when metrics are enabled (--enable-metrics flag)
+# when metrics are enabled (--metrics or KUNGFU_METRICS=true)
 
 global:
   scrape_interval: 15s

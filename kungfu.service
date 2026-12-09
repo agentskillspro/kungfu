@@ -1,23 +1,19 @@
-# KungFu Runtime systemd Service
+# systemd unit for kungfu
 #
-# Installation:
-#   1. Copy binary: sudo cp target/release/kungfu /usr/local/bin/
-#   2. Copy service: sudo cp kungfu.service /etc/systemd/system/
-#   3. Create user: sudo useradd -r -s /bin/false kungfu
-#   4. Create dirs: sudo mkdir -p /var/lib/kungfu/skills /var/log/kungfu
-#   5. Set ownership: sudo chown -R kungfu:kungfu /var/lib/kungfu /var/log/kungfu
-#   6. Enable: sudo systemctl enable kungfu
-#   7. Start: sudo systemctl start kungfu
+#   sudo useradd --system --home-dir /var/lib/kungfu --shell /usr/sbin/nologin kungfu
+#   sudo install -d -o kungfu -g kungfu /var/lib/kungfu /var/lib/kungfu/skills
+#   sudo install -m 0640 -o root -g kungfu /dev/null /etc/kungfu/env   # then edit
+#   sudo cp kungfu.service /etc/systemd/system/ && sudo systemctl enable --now kungfu
 #
-# Configuration:
-#   Edit /etc/kungfu/kungfu.toml or use environment variables
-#
-# Logs:
-#   journalctl -u kungfu -f
+# /etc/kungfu/env holds the settings, one per line, e.g.:
+#   KUNGFU_API_KEY=<a long random string>
+#   KUNGFU_HOST=0.0.0.0
+#   KUNGFU_SCAN_ENFORCE=block
+#   KUNGFU_AUDIT_FILE=/var/lib/kungfu/audit.jsonl
 
 [Unit]
-Description=KungFu WASM Runtime
-Documentation=https://github.com/kungfu-skills/kungfu
+Description=kungfu Agent Skills server
+Documentation=https://kungfu.claudeskillspro.com/docs/self-hosting/
 After=network-online.target
 Wants=network-online.target
 
@@ -25,21 +21,17 @@ Wants=network-online.target
 Type=simple
 User=kungfu
 Group=kungfu
-
-# Binary location
-ExecStart=/usr/local/bin/kungfu serve \
-    --host 0.0.0.0 \
-    --port 8400 \
-    --skills-dir /var/lib/kungfu/skills \
-    --audit-file /var/log/kungfu/audit.jsonl
-
-# Restart policy
+EnvironmentFile=/etc/kungfu/env
+Environment=KUNGFU_DATA_DIR=/var/lib/kungfu
+Environment=KUNGFU_SKILLS_DIR=/var/lib/kungfu/skills
+Environment=KUNGFU_LOG_FORMAT=json
+Environment=KUNGFU_NO_HOT_RELOAD=true
+ExecStart=/usr/local/bin/kungfu serve
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=60
-StartLimitBurst=3
 
-# Security hardening
+# Hardening. Script skills run as child processes of this service and are
+# confined by the same rules.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -48,30 +40,11 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-RestrictNamespaces=yes
-RestrictRealtime=yes
 RestrictSUIDSGID=yes
+RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=no  # Required for WASM JIT
-
-# Read-write paths
-ReadWritePaths=/var/lib/kungfu /var/log/kungfu
-
-# Environment file (optional)
-EnvironmentFile=-/etc/kungfu/environment
-
-# Resource limits
+ReadWritePaths=/var/lib/kungfu
 LimitNOFILE=65536
-LimitNPROC=4096
-
-# Working directory
-WorkingDirectory=/var/lib/kungfu
-
-# Logging
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=kungfu
 
 [Install]
 WantedBy=multi-user.target

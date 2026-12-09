@@ -1,0 +1,12 @@
+target/
+**/target/
+web-ui/node_modules/
+web-ui/dist/
+node_modules/
+.git/
+docs/
+design-docs/
+documentation/
+local-skills-service/
+sdk/
+packages/

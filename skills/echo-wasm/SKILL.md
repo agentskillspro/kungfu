@@ -1,3 +1,8 @@
+---
+name: echo-wasm
+description: Echo a message back with its length (Rust compiled to WebAssembly). A test fixture for WASM execution.
+---
+
 # Echo WASM Skill
 
 A simple echo skill implemented in Rust and compiled to WebAssembly.

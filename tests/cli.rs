@@ -82,7 +82,7 @@ fn authoring_loop_new_validate_scan_test_package() {
         .current_dir(work.path())
         .arg("package")
         .arg(&skill));
-    assert!(work.path().join("release-notes-1.0.0.zip").is_file());
+    assert!(work.path().join("release-notes-0.1.0.zip").is_file());
 }
 
 #[test]

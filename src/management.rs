@@ -170,6 +170,7 @@ pub fn validate_file_content(path: &str, content: &[u8]) -> Result<()> {
 pub fn generate_skill_md(
     name: &str,
     description: &str,
+    version: Option<&str>,
     input_schema: Option<&serde_json::Value>,
     output_schema: Option<&serde_json::Value>,
     instructions: &str,
@@ -185,6 +186,10 @@ pub fn generate_skill_md(
         ));
     } else {
         content.push_str(&format!("description: {}\n", description));
+    }
+
+    if let Some(version) = version.filter(|v| !v.trim().is_empty()) {
+        content.push_str(&format!("version: \"{}\"\n", version.replace('"', "")));
     }
 
     // Add input_schema if provided
@@ -352,12 +357,16 @@ mod tests {
         let content = generate_skill_md(
             "test-skill",
             "A test skill",
+            Some("2.1.0"),
             None,
             None,
             "# Test Skill\n\nThis is a test.",
         );
 
         assert!(content.contains("name: test-skill"));
+        assert!(content.contains("version: \"2.1.0\""));
+        let (manifest, _) = crate::skill::parse_frontmatter(&content).unwrap();
+        assert_eq!(manifest.declared_version().as_deref(), Some("2.1.0"));
         assert!(content.contains("description: A test skill"));
         assert!(content.contains("# Test Skill"));
     }

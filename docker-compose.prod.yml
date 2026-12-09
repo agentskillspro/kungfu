@@ -1,55 +1,17 @@
-# KungFu Runtime - Production Overrides
+# Production overrides:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
-# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-#
-# This file provides production-ready configuration with:
-# - API key authentication
-# - TLS encryption
-# - Metrics enabled
-# - Rate limiting
-# - Audit logging
-
-version: '3.8'
+# Put TLS in front (Caddy, nginx, a load balancer) or set
+# KUNGFU_TLS_* below and mount certificates.
 
 services:
   kungfu:
     environment:
-      # Disable hot reload in production
-      - KUNGFU_HOT_RELOAD=false
-      # Enable API key authentication (set your own key)
-      - KUNGFU_API_KEY=${KUNGFU_API_KEY:?API key required in production}
-      # Enable metrics
-      - KUNGFU_ENABLE_METRICS=true
-      # Rate limiting
-      - KUNGFU_RATE_LIMIT_RPS=100
-      - KUNGFU_RATE_LIMIT_BURST=50
+      KUNGFU_NO_HOT_RELOAD: "true"
+      KUNGFU_SCAN_ENFORCE: block
+      KUNGFU_RATE_LIMIT: "50"
+      KUNGFU_AUDIT_FILE: /data/audit.jsonl
+      # Behind a reverse proxy, rate-limit by the client address it forwards
+      # KUNGFU_TRUST_PROXY: "true"
     volumes:
-      # Skills directory (read-only)
       - ${SKILLS_DIR:-./skills}:/skills:ro
-      # Audit logs
-      - ./logs:/logs
-      # TLS certificates (if using HTTPS)
-      # - ./certs:/certs:ro
-    command:
-      - serve
-      - --host=0.0.0.0
-      - --port=8400
-      - --skills-dir=/skills
-      - --enable-metrics
-      - --audit-file=/logs/audit.jsonl
-      # Uncomment for TLS
-      # - --tls-cert=/certs/cert.pem
-      # - --tls-key=/certs/key.pem
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 512M
-        reservations:
-          cpus: '0.5'
-          memory: 128M
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"

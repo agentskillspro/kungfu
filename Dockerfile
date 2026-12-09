@@ -1,86 +1,64 @@
-# KungFu Runtime Dockerfile
-# Multi-stage build for minimal production image
+# kungfu — self-hosted Agent Skills server
 #
-# Build: docker build -t kungfu-runtime .
-# Run:   docker run -p 8400:8400 -v ./skills:/skills kungfu-runtime
+#   docker build -t kungfu .
+#   docker run -p 8400:8400 -e KUNGFU_API_KEY=change-me kungfu
+#   open http://localhost:8400/ui
+#
+# Everything is configured with KUNGFU_* environment variables (see README).
+# The container listens on 0.0.0.0, so it refuses to start without
+# KUNGFU_API_KEY unless you set KUNGFU_INSECURE_NO_AUTH=1 (only do that if
+# something in front of it authenticates requests).
 
-# ============================================================================
-# Stage 1: Build the Rust binary
-# ============================================================================
-FROM rust:1.82-bookworm AS builder
+# ---------------------------------------------------------------- web UI
+FROM node:22-bookworm-slim AS ui
+WORKDIR /web-ui
+COPY web-ui/package.json web-ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web-ui/ ./
+RUN npm run build
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    pkg-config \
-    libssl-dev \
+# ---------------------------------------------------------------- binary
+FROM rust:1-bookworm AS builder
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY starter ./starter
+COPY --from=ui /web-ui/dist ./web-ui/dist
+RUN cargo build --release --locked --bin kungfu
+
+# ---------------------------------------------------------------- runtime
+FROM debian:bookworm-slim
+
+# python3 and bash run script skills; ca-certificates for registries over TLS
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates python3 bash \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /build
+# Numeric UID so Kubernetes runAsNonRoot can verify it
+ARG UID=10001
+RUN useradd --uid ${UID} --user-group --home-dir /data --no-create-home --shell /usr/sbin/nologin kungfu \
+    && mkdir -p /skills /data \
+    && chown kungfu:kungfu /skills /data
 
-# Copy Cargo files first for dependency caching
-COPY Cargo.toml Cargo.lock ./
-
-# Create a dummy main.rs to build dependencies
-RUN mkdir -p src && \
-    echo 'fn main() { println!("dummy"); }' > src/main.rs && \
-    cargo build --release && \
-    rm -rf src
-
-# Copy source code
-COPY src ./src
-COPY tests ./tests
-
-# Build the actual binary (touch main.rs to force rebuild)
-RUN touch src/main.rs && \
-    cargo build --release --bin kungfu
-
-# Strip the binary for smaller size
-RUN strip /build/target/release/kungfu
-
-# ============================================================================
-# Stage 2: Create minimal runtime image
-# ============================================================================
-FROM debian:bookworm-slim AS runtime
-
-# Install runtime dependencies
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    python3 \
-    python3-pip \
-    bash \
-    curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -sf /usr/bin/python3 /usr/bin/python
-
-# Create non-root user for security
-RUN useradd -m -u 1000 -s /bin/bash kungfu
-
-# Copy the binary from builder
 COPY --from=builder /build/target/release/kungfu /usr/local/bin/kungfu
+# Example skills, so a fresh container has something to run. Mount your own
+# directory over /skills to replace them.
+COPY --chown=kungfu:kungfu starter/ /skills/
 
-# Create directories
-RUN mkdir -p /skills /data /config && \
-    chown -R kungfu:kungfu /skills /data /config
+USER ${UID}
+WORKDIR /data
 
-# Switch to non-root user
-USER kungfu
+ENV KUNGFU_HOST=0.0.0.0 \
+    KUNGFU_PORT=8400 \
+    KUNGFU_SKILLS_DIR=/skills \
+    KUNGFU_DATA_DIR=/data \
+    KUNGFU_LOG_FORMAT=json
 
-# Set working directory
-WORKDIR /app
-
-# Default environment variables
-ENV KUNGFU_HOST=0.0.0.0
-ENV KUNGFU_PORT=8400
-ENV KUNGFU_SKILLS_DIR=/skills
-ENV KUNGFU_DATA_DIR=/data
-
-# Expose port
+VOLUME ["/data"]
 EXPOSE 8400
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8400/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8400/health', timeout=4).status == 200 else 1)"
 
-# Default command
 ENTRYPOINT ["kungfu"]
-CMD ["serve", "--host", "0.0.0.0", "--port", "8400", "--skills-dir", "/skills"]
+CMD ["serve"]

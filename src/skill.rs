@@ -103,6 +103,10 @@ pub struct SkillManifest {
     pub description: String,
 
     // === Agent Skills Standard Fields (Optional) ===
+    /// Skill version (also accepted as `metadata.version`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+
     /// License name or reference to bundled license file
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
@@ -345,15 +349,23 @@ impl SkillManifest {
         Ok(())
     }
 
+    /// The skill's version: top-level `version:` in the frontmatter, else
+    /// `metadata.version`. None if the skill doesn't declare one.
+    pub fn declared_version(&self) -> Option<String> {
+        self.version
+            .clone()
+            .or_else(|| {
+                self.metadata
+                    .as_ref()
+                    .and_then(|m| m.get("version"))
+                    .cloned()
+            })
+            .filter(|v| !v.trim().is_empty())
+    }
+
     /// Convert to API metadata format
     pub fn to_metadata(&self) -> SkillMetadata {
-        // Extract version from metadata if present
-        let version = self
-            .metadata
-            .as_ref()
-            .and_then(|m| m.get("version"))
-            .cloned()
-            .unwrap_or_else(|| "1.0.0".to_string());
+        let version = self.declared_version().unwrap_or_default();
 
         SkillMetadata {
             name: self.name.clone(),

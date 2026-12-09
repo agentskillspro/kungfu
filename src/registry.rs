@@ -15,8 +15,8 @@ use crate::skill::{LoadedSkill, SkillMetadata};
 
 /// Registry for managing loaded skills
 pub struct SkillRegistry {
-    /// Loaded skills by name
-    skills: RwLock<HashMap<String, Arc<LoadedSkill>>>,
+    /// Loaded skills by name (shared with the hot-reload task)
+    skills: Arc<RwLock<HashMap<String, Arc<LoadedSkill>>>>,
     /// Skills directory
     skills_dir: PathBuf,
     /// File watcher for hot reload
@@ -26,8 +26,10 @@ pub struct SkillRegistry {
 impl SkillRegistry {
     /// Create a new registry and load skills from directory
     pub fn new(skills_dir: PathBuf) -> Result<Self> {
+        // Absolute, so it matches the paths the file watcher reports.
+        let skills_dir = skills_dir.canonicalize().unwrap_or(skills_dir);
         let mut registry = Self {
-            skills: RwLock::new(HashMap::new()),
+            skills: Arc::new(RwLock::new(HashMap::new())),
             skills_dir,
             _watcher: None,
         };
@@ -38,7 +40,8 @@ impl SkillRegistry {
 
     /// Create registry with hot reload enabled
     pub fn with_hot_reload(skills_dir: PathBuf) -> Result<Self> {
-        let mut registry = Self::new(skills_dir.clone())?;
+        let mut registry = Self::new(skills_dir)?;
+        let skills_dir = registry.skills_dir.clone();
 
         // Set up file watcher
         let (tx, mut rx) = mpsc::channel(100);
@@ -56,16 +59,9 @@ impl SkillRegistry {
 
         registry._watcher = Some(watcher);
 
-        // Spawn reload handler
+        // Spawn reload handler. It updates the same map requests read from.
         let skills_dir_clone = skills_dir.clone();
-        let skills = Arc::new(RwLock::new(HashMap::new()));
-
-        // Copy current skills to the Arc
-        {
-            let current = registry.skills.read();
-            let mut new_skills = skills.write();
-            *new_skills = current.clone();
-        }
+        let skills = Arc::clone(&registry.skills);
 
         // Debounce duration - wait for file events to settle
         const DEBOUNCE_MS: u64 = 500;
@@ -108,6 +104,13 @@ impl SkillRegistry {
                                 info!(count = count, "Reloading skills after debounce...");
 
                                 for skill_dir in pending_skills.drain() {
+                                    // Drop whatever was loaded from this directory
+                                    // (it may have been deleted or renamed).
+                                    skills.write().retain(|_, s| s.path != skill_dir);
+                                    if !skill_dir.join("SKILL.md").is_file() {
+                                        info!(path = %skill_dir.display(), "Removed skill");
+                                        continue;
+                                    }
                                     match LoadedSkill::from_dir(&skill_dir) {
                                         Ok(skill) => {
                                             info!(skill = %skill.manifest.name, "Reloaded skill");

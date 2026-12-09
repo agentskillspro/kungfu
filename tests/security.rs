@@ -372,3 +372,68 @@ async fn rate_limit_allows_normal_traffic_and_limits_bursts() {
         "{statuses:?}"
     );
 }
+
+#[tokio::test]
+async fn hot_reload_picks_up_added_changed_and_removed_skills() {
+    let skills = tempfile::tempdir().unwrap();
+    let server = TestServer::start(skills.path());
+    let client = Client::new();
+
+    async fn names_and_descriptions(client: &Client, server: &TestServer) -> Vec<(String, String)> {
+        let list: serde_json::Value = client
+            .get(server.url("/v1/skills"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["name"].as_str().unwrap().to_string(),
+                    s["description"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    async fn wait_for(
+        client: &Client,
+        server: &TestServer,
+        check: impl Fn(&[(String, String)]) -> bool,
+    ) -> Vec<(String, String)> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let now = names_and_descriptions(client, server).await;
+            if check(&now) || std::time::Instant::now() > deadline {
+                return now;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
+    let dir = skills.path().join("live");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: live\ndescription: first\n---\nbody",
+    )
+    .unwrap();
+    let now = wait_for(&client, &server, |s| s.iter().any(|(n, _)| n == "live")).await;
+    assert!(now.contains(&("live".into(), "first".into())), "{now:?}");
+
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: live\ndescription: second\n---\nbody",
+    )
+    .unwrap();
+    let now = wait_for(&client, &server, |s| s.iter().any(|(_, d)| d == "second")).await;
+    assert!(now.contains(&("live".into(), "second".into())), "{now:?}");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    let now = wait_for(&client, &server, |s| s.is_empty()).await;
+    assert!(now.is_empty(), "{now:?}");
+}

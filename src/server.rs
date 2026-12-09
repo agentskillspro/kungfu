@@ -1382,6 +1382,8 @@ struct CreateSkillRequest {
     name: String,
     description: String,
     #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
     input_schema: serde_json::Value,
     #[serde(default)]
     output_schema: Option<serde_json::Value>,
@@ -1450,6 +1452,7 @@ async fn create_skill(
     let skill_md_content = generate_skill_md(
         &request.name,
         &request.description,
+        request.version.as_deref(),
         Some(&request.input_schema),
         request.output_schema.as_ref(),
         &request.instructions,
@@ -1530,6 +1533,8 @@ async fn create_skill(
 struct SkillDetailsResponse {
     name: String,
     description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
     path: String,
     runtime_type: String,
     input_schema: serde_json::Value,
@@ -1562,6 +1567,7 @@ async fn get_skill_details(
     Ok(Json(SkillDetailsResponse {
         name: skill.manifest.name.clone(),
         description: skill.manifest.description.clone(),
+        version: skill.manifest.declared_version(),
         path: skill.path.to_string_lossy().to_string(),
         runtime_type: runtime_type.to_string(),
         input_schema: skill.manifest.input_schema.clone(),

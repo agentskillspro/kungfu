@@ -43,7 +43,7 @@ function getBinaryPath(): string {
 
   console.error(`kungfu binary not found for ${platform}-${arch}.`);
   console.error("Try reinstalling:  npm uninstall @claudeskillspro/kungfu && npm install @claudeskillspro/kungfu");
-  console.error("Or install via cargo:  cargo install kungfu");
+  console.error("Or install via cargo:  cargo install kungfu-skills");
   process.exit(1);
 }
 

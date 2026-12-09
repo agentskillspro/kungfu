@@ -14,6 +14,6 @@ npx @claudeskillspro/kungfu serve --skills-dir ./skills --port 8400
 ```
 
 This package downloads the prebuilt `kungfu` binary for your platform (via per-platform
-`optionalDependencies`) and runs it. Alternatively install from source: `cargo install kungfu`.
+`optionalDependencies`) and runs it. Alternatively: `cargo install kungfu-skills`.
 
 Docs: https://kungfu.claudeskillspro.com · Source: https://github.com/claudeskillspro/kungfu · MIT.

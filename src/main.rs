@@ -92,11 +92,11 @@ enum Commands {
         no_hot_reload: bool,
 
         /// TLS certificate file (PEM format) - enables HTTPS
-        #[arg(long)]
+        #[arg(long, env = "KUNGFU_TLS_CERT")]
         tls_cert: Option<PathBuf>,
 
         /// TLS private key file (PEM format)
-        #[arg(long)]
+        #[arg(long, env = "KUNGFU_TLS_KEY")]
         tls_key: Option<PathBuf>,
 
         /// API key required in the X-API-Key header
@@ -599,7 +599,17 @@ enum AuthCommands {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
     let cli = Cli::parse();
 
     // Initialize logging

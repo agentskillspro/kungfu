@@ -1,3 +1,8 @@
+---
+name: logger-demo
+description: Exercise kungfu host functions (logging, time, environment). A test fixture for WASM host calls.
+---
+
 # Logger Demo
 
 Demonstrates KungFu host functions including:

@@ -330,15 +330,11 @@ pub(crate) fn extract_zip_safely(bytes: &[u8], dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Version recorded for a skill in a registry: `metadata.version` from
-/// SKILL.md, or 1.0.0.
+/// Version recorded for a skill in a registry: `version` (or
+/// `metadata.version`) from SKILL.md, or 1.0.0.
 pub fn skill_version(manifest: &crate::skill::SkillManifest) -> String {
     manifest
-        .metadata
-        .as_ref()
-        .and_then(|m| m.get("version"))
-        .filter(|v| !v.trim().is_empty())
-        .cloned()
+        .declared_version()
         .unwrap_or_else(|| "1.0.0".to_string())
 }
 
