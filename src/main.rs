@@ -22,6 +22,7 @@ mod container;
 #[cfg(feature = "embedded-ui")]
 mod embedded_ui;
 mod error;
+mod fsutil;
 mod hostfn;
 mod management;
 mod pkgmgr;

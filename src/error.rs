@@ -51,6 +51,9 @@ pub enum Error {
     #[error("Timeout: skill execution exceeded {0}ms")]
     Timeout(u64),
 
+    #[error("Blocked by security scan: {0}")]
+    Blocked(String),
+
     #[error("Validation error: {0}")]
     Validation(String),
 
@@ -108,6 +111,11 @@ impl IntoResponse for Error {
             Error::InvalidManifest(_) => (
                 StatusCode::BAD_REQUEST,
                 "INVALID_MANIFEST",
+                self.to_string(),
+            ),
+            Error::Blocked(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "SCAN_BLOCKED",
                 self.to_string(),
             ),
             Error::Validation(_) => (

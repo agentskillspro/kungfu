@@ -345,7 +345,9 @@ impl ContainerManager {
         }
 
         // Write to filesystem
-        let full_path = self.files_dir.join(container_id).join(file_path);
+        let container_dir = self.files_dir.join(container_id);
+        std::fs::create_dir_all(&container_dir)?;
+        let full_path = crate::fsutil::safe_join(&container_dir, file_path)?;
         if let Some(parent) = full_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -377,8 +379,12 @@ impl ContainerManager {
             )));
         }
 
-        let full_path = self.files_dir.join(container_id).join(file_path);
-        if full_path.exists() {
+        let container_dir = self.files_dir.join(container_id);
+        if !container_dir.is_dir() {
+            return Ok(None);
+        }
+        let full_path = crate::fsutil::safe_join(&container_dir, file_path)?;
+        if full_path.is_file() {
             let content = std::fs::read(&full_path)?;
             Ok(Some(content))
         } else {
@@ -430,9 +436,12 @@ impl ContainerManager {
             .map_err(|e| Error::Internal(format!("Failed to delete file record: {}", e)))?;
 
         // Delete from filesystem
-        let full_path = self.files_dir.join(container_id).join(file_path);
-        if full_path.exists() {
-            let _ = std::fs::remove_file(&full_path);
+        let container_dir = self.files_dir.join(container_id);
+        if container_dir.is_dir() {
+            let full_path = crate::fsutil::safe_join(&container_dir, file_path)?;
+            if full_path.is_file() {
+                let _ = std::fs::remove_file(&full_path);
+            }
         }
 
         Ok(deleted > 0)

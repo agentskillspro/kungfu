@@ -839,6 +839,8 @@ async fn execute_skill(
         )));
     }
 
+    enforce_scan(&state, &skill.path, &request.skill_name)?;
+
     // Determine resource limits
     let mut limits = ResourceLimits::from_config(&state.config.runtime);
 
@@ -861,11 +863,7 @@ async fn execute_skill(
         RuntimeType::Script => {
             // Claude Skills native: execute scripts directly
             let timeout = limits.timeout_ms;
-            tokio::task::spawn_blocking(move || {
-                crate::script::execute_script(&skill, &request.arguments, timeout)
-            })
-            .await
-            .map_err(|e| Error::SkillExecution(format!("Script execution failed: {}", e)))?
+            crate::script::execute_script(&skill, &request.arguments, timeout).await
         }
         RuntimeType::Wasm => {
             // KungFu sandboxed: execute in WASM runtime
@@ -1016,182 +1014,174 @@ async fn execute_script(
     State(state): State<Arc<AppState>>,
     Json(request): Json<ExecuteScriptRequest>,
 ) -> std::result::Result<Json<ExecuteScriptResponse>, Error> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use crate::skill::ScriptType;
 
-    let start = Instant::now();
-
-    // Get skill
     let skill = state
         .registry
         .get(&request.skill_name)
         .ok_or_else(|| Error::SkillNotFound(request.skill_name.clone()))?;
 
-    // Validate script path - must be in scripts/ directory
     if !request.script.starts_with("scripts/") {
         return Err(Error::Validation(
             "Script path must start with 'scripts/'".to_string(),
         ));
     }
-
-    // Check for path traversal
-    if request.script.contains("..") {
-        return Err(Error::Validation("Path traversal not allowed".to_string()));
-    }
-
-    // Build full script path
-    let script_path = skill.path.join(&request.script);
-    if !script_path.exists() {
+    let script_path = crate::fsutil::safe_join(&skill.path, &request.script)?;
+    if !script_path.is_file() {
         return Err(Error::SkillNotFound(format!(
             "Script not found: {}",
             request.script
         )));
     }
-
-    // Determine script type and build command
-    let ext = script_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
-
-    let mut cmd = match ext {
-        "py" => {
-            let mut c = Command::new("python3");
-            c.arg(&script_path);
-            c
-        }
-        "sh" | "bash" => {
-            let mut c = Command::new("bash");
-            c.arg(&script_path);
-            c
-        }
-        _ => {
+    let script_type = match script_path.extension().and_then(|e| e.to_str()) {
+        Some("py") => ScriptType::Python,
+        Some("sh") | Some("bash") => ScriptType::Bash,
+        other => {
             return Err(Error::Validation(format!(
                 "Unsupported script type: {}",
-                ext
-            )));
+                other.unwrap_or("")
+            )))
         }
     };
 
-    // Add command line arguments
-    for arg in &request.argv {
-        cmd.arg(arg);
+    if !check_policy(&state, &request.skill_name) {
+        return Err(Error::Validation(format!(
+            "Skill '{}' is not allowed by policy",
+            request.skill_name
+        )));
     }
+    enforce_scan(&state, &skill.path, &request.skill_name)?;
 
-    // Set up environment
-    cmd.current_dir(&skill.path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("SKILL_NAME", &skill.manifest.name)
-        .env("SKILL_PATH", skill.path.to_string_lossy().to_string());
-
-    // Add user-provided environment variables
-    for (key, value) in &request.env {
-        cmd.env(key, value);
+    let mut env: Vec<(String, String)> = request.env.into_iter().collect();
+    env.sort();
+    let mut trusted = vec![
+        ("SKILL_NAME".to_string(), skill.manifest.name.clone()),
+        (
+            "SKILL_PATH".to_string(),
+            skill.path.to_string_lossy().into_owned(),
+        ),
+    ];
+    for (key, _) in &env {
+        crate::script::check_env_name(key)?;
     }
+    trusted.extend(env);
 
-    // Spawn the process
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| Error::SkillExecution(format!("Failed to execute script: {}", e)))?;
+    let output = crate::script::run_script(
+        &skill.path,
+        &request.script,
+        script_type,
+        &request.argv,
+        request.stdin.as_bytes(),
+        &trusted,
+        std::time::Duration::from_millis(state.config.runtime.timeout_ms),
+    )
+    .await?;
 
-    // Write stdin if provided
-    if !request.stdin.is_empty() {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(request.stdin.as_bytes());
-        }
-    }
-
-    // Wait for completion with timeout
-    let timeout = std::time::Duration::from_millis(state.config.runtime.timeout_ms);
-
-    let output = match wait_for_child(&mut child, timeout) {
-        Ok(output) => output,
-        Err(_) => {
-            let _ = child.kill();
-            let duration_ms = start.elapsed().as_millis() as u64;
-            return Ok(Json(ExecuteScriptResponse {
-                status: "timeout".to_string(),
-                stdout: String::new(),
-                stderr: "Script execution timed out".to_string(),
-                exit_code: None,
-                duration_ms,
-            }));
-        }
-    };
-
-    let duration_ms = start.elapsed().as_millis() as u64;
-
-    let status = if output.status.success() {
-        "ok".to_string()
+    let status = if output.timed_out {
+        "timeout"
+    } else if output.success {
+        "ok"
     } else {
-        "error".to_string()
+        "error"
     };
+
+    audit(
+        &state,
+        &request.skill_name,
+        AuditEvent::ScriptExecuted,
+        Some(output.duration_ms),
+        output.success,
+        (!output.success).then(|| format!("{} (exit {:?})", request.script, output.exit_code)),
+    );
+    metrics::counter!("kungfu_script_executions_total", "status" => status).increment(1);
 
     Ok(Json(ExecuteScriptResponse {
-        status,
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-        exit_code: output.status.code(),
-        duration_ms,
+        status: status.to_string(),
+        stdout: output.stdout,
+        stderr: output.stderr,
+        exit_code: output.exit_code,
+        duration_ms: output.duration_ms,
     }))
 }
 
-/// Wait for child process with timeout
-fn wait_for_child(
-    child: &mut std::process::Child,
-    timeout: std::time::Duration,
-) -> std::io::Result<std::process::Output> {
-    use std::io::Read;
+/// Whether the `[policy]` allow/deny lists permit running `skill_name`.
+fn check_policy(state: &AppState, skill_name: &str) -> bool {
+    let policy = &state.config.policy;
+    if policy.denied_skills.iter().any(|s| s == skill_name) {
+        return false;
+    }
+    policy.allow_all
+        || policy.allowed_skills.is_empty()
+        || policy.allowed_skills.iter().any(|s| s == skill_name)
+}
 
-    let start = std::time::Instant::now();
-
-    loop {
-        match child.try_wait()? {
-            Some(status) => {
-                let stdout = child
-                    .stdout
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = Vec::new();
-                        let _ = s.read_to_end(&mut buf);
-                        buf
-                    })
-                    .unwrap_or_default();
-
-                let stderr = child
-                    .stderr
-                    .take()
-                    .map(|mut s| {
-                        let mut buf = Vec::new();
-                        let _ = s.read_to_end(&mut buf);
-                        buf
-                    })
-                    .unwrap_or_default();
-
-                return Ok(std::process::Output {
-                    status,
-                    stdout,
-                    stderr,
-                });
-            }
-            None => {
-                if start.elapsed() >= timeout {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "Process timed out",
-                    ));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
+/// Record a server audit entry (no-op if auditing is off).
+fn audit(
+    state: &AppState,
+    skill_name: &str,
+    event: AuditEvent,
+    duration_ms: Option<u64>,
+    success: bool,
+    error: Option<String>,
+) {
+    if let Some(audit) = &state.audit {
+        audit.log(&ServerAuditEntry {
+            timestamp: chrono::Utc::now(),
+            request_id: generate_request_id(),
+            skill_name: skill_name.to_string(),
+            skill_version: None,
+            event,
+            duration_ms,
+            fuel_consumed: None,
+            success,
+            error,
+            client_id: None,
+        });
     }
 }
 
+/// Apply `[scan] enforce`: with "block", refuse skills whose scan has a
+/// Critical finding. With "warn" the scan result is only recorded.
+fn enforce_scan(state: &AppState, dir: &std::path::Path, skill_name: &str) -> Result<()> {
+    use crate::config::ScanEnforce;
+    use crate::scan::SecurityStatus;
+
+    let mode = state.config.scan.enforce;
+    if mode == ScanEnforce::Off {
+        return Ok(());
+    }
+    let mut result = security_scan_skill(dir)?;
+    result.skill_name = skill_name.to_string();
+    let critical = result.overall_status == SecurityStatus::Critical;
+    metrics::counter!("kungfu_scans_total", "status" => result.overall_status.to_string())
+        .increment(1);
+    if let Some(store) = &state.scan_store {
+        if let Err(e) = store.save_result(&result) {
+            warn!("Failed to store scan result: {}", e);
+        }
+    }
+    if critical && mode == ScanEnforce::Block {
+        audit(
+            state,
+            skill_name,
+            AuditEvent::ScanBlocked,
+            None,
+            false,
+            Some(result.summary.clone()),
+        );
+        return Err(Error::Blocked(format!(
+            "{}: {} Scan enforcement is \"block\"; fix the findings or change [scan] enforce.",
+            skill_name, result.summary
+        )));
+    }
+    Ok(())
+}
+
 /// POST /v1/skills/validate - Validate a skill manifest
-async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateResponse> {
+async fn validate_skill(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<ValidateRequest>,
+) -> std::result::Result<Json<ValidateResponse>, Error> {
     use crate::skill::parse_frontmatter;
 
     let mut errors = Vec::new();
@@ -1199,8 +1189,9 @@ async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateRe
 
     // Get content to validate
     let content = if let Some(path) = request.skill_path {
-        // Validate from file path
-        let skill_md_path = std::path::Path::new(&path).join("SKILL.md");
+        // Only skills under the served skills directory can be read.
+        let skill_dir = resolve_in_skills_dir(&state, &path)?;
+        let skill_md_path = skill_dir.join("SKILL.md");
         match std::fs::read_to_string(&skill_md_path) {
             Ok(c) => c,
             Err(e) => {
@@ -1208,11 +1199,11 @@ async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateRe
                     field: "skill_path".to_string(),
                     message: format!("Failed to read SKILL.md: {}", e),
                 });
-                return Json(ValidateResponse {
+                return Ok(Json(ValidateResponse {
                     valid: false,
                     errors,
                     warnings,
-                });
+                }));
             }
         }
     } else if let Some(content) = request.skill_content {
@@ -1222,11 +1213,11 @@ async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateRe
             field: "request".to_string(),
             message: "Either skill_path or skill_content must be provided".to_string(),
         });
-        return Json(ValidateResponse {
+        return Ok(Json(ValidateResponse {
             valid: false,
             errors,
             warnings,
-        });
+        }));
     };
 
     // Parse frontmatter
@@ -1283,11 +1274,31 @@ async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateRe
         }
     }
 
-    Json(ValidateResponse {
+    Ok(Json(ValidateResponse {
         valid: errors.is_empty(),
         errors,
         warnings,
-    })
+    }))
+}
+
+/// Resolve a client-supplied skill path (a name/relative path, or an absolute
+/// path) and require it to be inside the served skills directory.
+fn resolve_in_skills_dir(state: &AppState, path: &str) -> Result<PathBuf> {
+    let root = state.registry.skills_dir();
+    let candidate = std::path::Path::new(path);
+    if candidate.is_absolute() {
+        let resolved = candidate
+            .canonicalize()
+            .map_err(|_| Error::Validation(format!("skill_path not found: {}", path)))?;
+        if !resolved.starts_with(root.canonicalize()?) {
+            return Err(Error::Validation(
+                "skill_path must be inside the server's skills directory".into(),
+            ));
+        }
+        Ok(resolved)
+    } else {
+        crate::fsutil::safe_join(root, path)
+    }
 }
 
 // ============================================================================
@@ -1365,7 +1376,7 @@ async fn create_skill(
     }
 
     // Create skill directory
-    let skill_dir = state.registry.skills_dir().join(&request.name);
+    let skill_dir = crate::fsutil::safe_join(state.registry.skills_dir(), &request.name)?;
     std::fs::create_dir_all(&skill_dir)?;
     std::fs::create_dir_all(skill_dir.join("scripts"))?;
 
@@ -1403,7 +1414,7 @@ async fn create_skill(
 
     // Write additional files (scripts, resources, etc.)
     for file in &request.files {
-        let file_path = skill_dir.join(&file.path);
+        let file_path = crate::fsutil::safe_join(&skill_dir, &file.path)?;
 
         // Create parent directories if needed
         if let Some(parent) = file_path.parent() {
@@ -1424,8 +1435,21 @@ async fn create_skill(
         files_created += 1;
     }
 
+    if let Err(e) = enforce_scan(&state, &skill_dir, &request.name) {
+        let _ = std::fs::remove_dir_all(&skill_dir);
+        return Err(e);
+    }
+
     // Load and register the new skill
     state.registry.load_and_add(&skill_dir)?;
+    audit(
+        &state,
+        &request.name,
+        AuditEvent::SkillCreated,
+        None,
+        true,
+        None,
+    );
 
     info!(skill = %request.name, files = files_created, "Created new skill");
 
@@ -1566,14 +1590,30 @@ async fn update_skill_content(
     }
 
     // Resolve full path and create parent directories
-    let file_path = skill.path.join(&request.path);
+    let file_path = crate::fsutil::safe_join(&skill.path, &request.path)?;
     if let Some(parent) = file_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    // Write content
+    // Write content, keeping the old version in case the scan blocks it
+    let previous = std::fs::read(&file_path).ok();
     let bytes = request.content.len();
     std::fs::write(&file_path, &request.content)?;
+    if let Err(e) = enforce_scan(&state, &skill.path, &name) {
+        match previous {
+            Some(old) => std::fs::write(&file_path, old)?,
+            None => std::fs::remove_file(&file_path)?,
+        }
+        return Err(e);
+    }
+    audit(
+        &state,
+        &name,
+        AuditEvent::SkillUpdated,
+        None,
+        true,
+        Some(request.path.clone()),
+    );
 
     // Set executable permissions for scripts (Unix only)
     #[cfg(unix)]

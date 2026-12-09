@@ -2,21 +2,216 @@
 //!
 //! Executes bash and python scripts from the scripts/ directory.
 //! This provides full Claude Skills compatibility.
+//!
+//! Scripts are NOT sandboxed the way WASM skills are: they run as host
+//! processes with the server's privileges. What this module does guarantee is
+//! a scrubbed environment (no inherited secrets, no caller-controlled loader
+//! or interpreter variables), a hard timeout that kills the process, and
+//! bounded output capture that cannot deadlock on a full pipe.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 use crate::skill::{ExecuteResult, ExecutionMetadata, LoadedSkill, ScriptType};
 
+/// Most bytes kept from each of stdout and stderr.
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// Host variables a script inherits. Everything else is dropped.
+const INHERITED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+];
+
+/// Reject caller-supplied variables that change how the interpreter or the
+/// dynamic loader behaves, or that would override what kungfu sets.
+pub fn check_env_name(name: &str) -> Result<()> {
+    let valid = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !valid {
+        return Err(Error::Validation(format!(
+            "invalid environment variable name: {:?}",
+            name
+        )));
+    }
+    let upper = name.to_ascii_uppercase();
+    const DENIED_PREFIXES: &[&str] = &[
+        "LD_", "DYLD_", "PYTHON", "BASH_", "NODE_", "PERL", "RUBY", "KUNGFU_", "SKILL_", "GCONV",
+    ];
+    const DENIED: &[&str] = &[
+        "PATH",
+        "HOME",
+        "ENV",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS4",
+        "IFS",
+        "CDPATH",
+        "GLOBIGNORE",
+        "PROMPT_COMMAND",
+        "MALLOC_CONF",
+        "HOSTALIASES",
+        "LOCPATH",
+        "NLSPATH",
+    ];
+    if DENIED.contains(&upper.as_str()) || DENIED_PREFIXES.iter().any(|p| upper.starts_with(p)) {
+        return Err(Error::Validation(format!(
+            "environment variable {} is not allowed for scripts",
+            name
+        )));
+    }
+    Ok(())
+}
+
+/// What a script run produced.
+#[derive(Debug)]
+pub struct ScriptOutput {
+    pub exit_code: Option<i32>,
+    pub success: bool,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+}
+
+/// Run `script` (relative to `skill_dir`) with a scrubbed environment plus
+/// `env`. Caller-supplied entries in `env` must already have passed
+/// [`check_env_name`]; kungfu's own SKILL_* variables are added by the caller.
+pub async fn run_script(
+    skill_dir: &Path,
+    script: &str,
+    script_type: ScriptType,
+    argv: &[String],
+    stdin: &[u8],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Result<ScriptOutput> {
+    let interpreter = match script_type {
+        ScriptType::Python => "python3",
+        ScriptType::Bash => "bash",
+    };
+
+    let mut cmd = tokio::process::Command::new(interpreter);
+    if matches!(script_type, ScriptType::Python) {
+        // Ignore PYTHON* variables and the user site directory.
+        cmd.arg("-E").arg("-s");
+    }
+    cmd.arg(script)
+        .args(argv)
+        .current_dir(skill_dir)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for key in INHERITED_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+
+    let start = Instant::now();
+    let mut child = cmd.spawn().map_err(|e| {
+        Error::SkillExecution(format!(
+            "Failed to execute script '{}': {}. Is {} installed?",
+            script, e, interpreter
+        ))
+    })?;
+
+    let mut stdin_pipe = child.stdin.take();
+    let input = stdin.to_vec();
+    let writer = async move {
+        if let Some(pipe) = stdin_pipe.as_mut() {
+            let _ = pipe.write_all(&input).await;
+        }
+        drop(stdin_pipe); // close so the script sees EOF
+    };
+    let stdout = read_capped(child.stdout.take());
+    let stderr = read_capped(child.stderr.take());
+
+    let run = async {
+        let ((), stdout, stderr, status) = tokio::join!(writer, stdout, stderr, child.wait());
+        (stdout, stderr, status)
+    };
+
+    match tokio::time::timeout(timeout, run).await {
+        Ok((stdout, stderr, status)) => {
+            let status = status
+                .map_err(|e| Error::SkillExecution(format!("Failed to wait for script: {}", e)))?;
+            Ok(ScriptOutput {
+                exit_code: status.code(),
+                success: status.success(),
+                timed_out: false,
+                stdout,
+                stderr,
+                duration_ms: start.elapsed().as_millis() as u64,
+            })
+        }
+        Err(_) => {
+            // The join future (and with it the child handle) is gone; make
+            // sure the process is too.
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            Ok(ScriptOutput {
+                exit_code: None,
+                success: false,
+                timed_out: true,
+                stdout: String::new(),
+                stderr: format!("Script execution timed out after {}ms", timeout.as_millis()),
+                duration_ms: start.elapsed().as_millis() as u64,
+            })
+        }
+    }
+}
+
+/// Read a stream to the end, keeping at most `MAX_OUTPUT_BYTES` (the rest is
+/// drained so the child never blocks on a full pipe).
+async fn read_capped(stream: Option<impl AsyncRead + Unpin>) -> String {
+    let Some(mut stream) = stream else {
+        return String::new();
+    };
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        match stream.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = MAX_OUTPUT_BYTES.saturating_sub(kept.len());
+                kept.extend_from_slice(&buf[..n.min(room)]);
+                truncated |= n > room;
+            }
+        }
+    }
+    let mut text = String::from_utf8_lossy(&kept).into_owned();
+    if truncated {
+        text.push_str("\n[output truncated]");
+    }
+    text
+}
+
 /// Execute a script-based skill
-pub fn execute_script(
+pub async fn execute_script(
     skill: &LoadedSkill,
     arguments: &serde_json::Value,
     timeout_ms: u64,
 ) -> Result<ExecuteResult> {
-    let start = Instant::now();
-
     // Find the main script (first .py or .sh in scripts/)
     let main_script = skill
         .scripts
@@ -27,154 +222,59 @@ pub fn execute_script(
     let input_json = serde_json::to_string(arguments)
         .map_err(|e| Error::SkillExecution(format!("Failed to serialize arguments: {}", e)))?;
 
-    // Build command based on script type
-    // Use relative path since we set current_dir to skill.path
-    let mut cmd = match main_script.script_type {
-        ScriptType::Python => {
-            let mut c = Command::new("python3");
-            c.arg(&main_script.path); // relative path like "scripts/main.py"
-            c
-        }
-        ScriptType::Bash => {
-            let mut c = Command::new("bash");
-            c.arg(&main_script.path); // relative path like "scripts/helper.sh"
-            c
-        }
-    };
+    let env = vec![
+        ("SKILL_INPUT".to_string(), input_json.clone()),
+        ("SKILL_NAME".to_string(), skill.manifest.name.clone()),
+        (
+            "SKILL_PATH".to_string(),
+            skill.path.to_string_lossy().into_owned(),
+        ),
+    ];
+    let output = run_script(
+        &skill.path,
+        &main_script.path,
+        main_script.script_type.clone(),
+        &[],
+        input_json.as_bytes(),
+        &env,
+        Duration::from_millis(timeout_ms),
+    )
+    .await?;
 
-    // Set up the command
-    cmd.current_dir(&skill.path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("SKILL_INPUT", &input_json)
-        .env("SKILL_NAME", &skill.manifest.name)
-        .env("SKILL_PATH", skill.path.to_string_lossy().to_string());
-
-    // Spawn the process
-    let mut child = cmd.spawn().map_err(|e| {
-        Error::SkillExecution(format!(
-            "Failed to execute script '{}': {}. Is {} installed?",
-            main_script.path,
-            e,
-            match main_script.script_type {
-                ScriptType::Python => "python3",
-                ScriptType::Bash => "bash",
-            }
-        ))
-    })?;
-
-    // Write input to stdin
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        let _ = stdin.write_all(input_json.as_bytes());
+    if output.timed_out {
+        return Ok(ExecuteResult::error(output.stderr));
     }
 
-    // Wait with timeout
-    let timeout = Duration::from_millis(timeout_ms);
-    let output = match wait_with_timeout(&mut child, timeout) {
-        Ok(output) => output,
-        Err(_) => {
-            let _ = child.kill();
-            return Ok(ExecuteResult::error(format!(
-                "Script execution timed out after {}ms",
-                timeout_ms
-            )));
-        }
-    };
-
-    let duration_ms = start.elapsed().as_millis() as u64;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    // Collect logs
-    let mut logs = Vec::new();
-    if !stderr.is_empty() {
-        for line in stderr.lines() {
-            logs.push(format!("[stderr] {}", line));
-        }
-    }
-
+    let logs = output
+        .stderr
+        .lines()
+        .map(|line| format!("[stderr] {}", line))
+        .collect();
     let metadata = ExecutionMetadata {
-        duration_ms: Some(duration_ms),
+        duration_ms: Some(output.duration_ms),
         fuel_consumed: None,
         memory_used_mb: None,
         logs,
     };
 
-    if !output.status.success() {
-        let error_msg = if stderr.is_empty() {
-            format!("Script exited with code {:?}", output.status.code())
+    if !output.success {
+        let error_msg = if output.stderr.is_empty() {
+            format!("Script exited with code {:?}", output.exit_code)
         } else {
-            stderr.trim().to_string()
+            output.stderr.trim().to_string()
         };
         return Ok(ExecuteResult::error(error_msg).with_metadata(metadata));
     }
 
     // Try to parse output as JSON
-    let output_value: serde_json::Value = if stdout.trim().is_empty() {
+    let stdout = output.stdout.trim();
+    let output_value: serde_json::Value = if stdout.is_empty() {
         serde_json::json!({ "output": null })
     } else {
-        serde_json::from_str(stdout.trim()).unwrap_or_else(|_| {
-            // If not valid JSON, wrap as string
-            serde_json::json!({ "output": stdout.trim() })
-        })
+        serde_json::from_str(stdout).unwrap_or_else(|_| serde_json::json!({ "output": stdout }))
     };
 
     Ok(ExecuteResult::success(output_value).with_metadata(metadata))
-}
-
-/// Wait for a child process with timeout
-fn wait_with_timeout(
-    child: &mut std::process::Child,
-    timeout: Duration,
-) -> std::io::Result<std::process::Output> {
-    let start = Instant::now();
-
-    loop {
-        match child.try_wait()? {
-            Some(status) => {
-                // Process has exited, collect output
-                let stdout = child
-                    .stdout
-                    .take()
-                    .map(|mut s| {
-                        use std::io::Read;
-                        let mut buf = Vec::new();
-                        let _ = s.read_to_end(&mut buf);
-                        buf
-                    })
-                    .unwrap_or_default();
-
-                let stderr = child
-                    .stderr
-                    .take()
-                    .map(|mut s| {
-                        use std::io::Read;
-                        let mut buf = Vec::new();
-                        let _ = s.read_to_end(&mut buf);
-                        buf
-                    })
-                    .unwrap_or_default();
-
-                return Ok(std::process::Output {
-                    status,
-                    stdout,
-                    stderr,
-                });
-            }
-            None => {
-                if start.elapsed() >= timeout {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "Process timed out",
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
 }
 
 /// Check if required dependencies are available

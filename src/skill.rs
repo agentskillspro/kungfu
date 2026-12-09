@@ -498,13 +498,9 @@ impl LoadedSkill {
 
     /// Get content from the skill (Level 2/3)
     pub fn get_content(&self, content_path: &str) -> Result<String> {
-        let full_path = self.path.join(content_path);
+        let full_path = crate::fsutil::safe_join(&self.path, content_path)?;
 
-        if !full_path.starts_with(&self.path) {
-            return Err(Error::Validation("Path traversal not allowed".to_string()));
-        }
-
-        if full_path.exists() {
+        if full_path.is_file() {
             Ok(std::fs::read_to_string(&full_path)?)
         } else {
             Err(Error::SkillNotFound(format!(
