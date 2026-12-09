@@ -1,439 +1,265 @@
-# KungFu — Agent Skills, Secured
+# kungfu
 
-**kungfu is an open-source, self-hosted skills server that security-scans Claude Agent Skills (`SKILL.md`) before they run** — detecting prompt injection, data exfiltration, and dangerous footguns, then letting your team test, publish (scan-gated), serve, and install skills entirely behind your firewall. Single Rust binary, WASM sandbox runtime, no cloud dependency. Built for enterprises that need on-prem, air-gapped, supply-chain-safe skill management.
+**Know a skill is safe before your team runs it, and serve it from your own servers.**
 
-*Create. Scan. Test. Publish. Trust — self-hosted.*
+kungfu is an open-source server and scanner for [Agent Skills](https://agentskills.io) (`SKILL.md`), the
+skills Claude and other agents load. It catches malicious skills before they reach anyone, runs them in a
+sandbox, and gives your team one private catalogue. Everything runs on your own servers in a single binary,
+with no account and no cloud service, and it works offline.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/claudeskillspro/kungfu/actions/workflows/ci.yml/badge.svg)](https://github.com/claudeskillspro/kungfu/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/kungfu-skills.svg)](https://crates.io/crates/kungfu-skills)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/claudeskillspro/kungfu/blob/main/LICENSE)
 [![Website](https://img.shields.io/badge/site-kungfu.claudeskillspro.com-6E56CF.svg)](https://kungfu.claudeskillspro.com)
-[![Docs](https://img.shields.io/badge/docs-Agent%20Skills%20Spec-green.svg)](docs/agent-skills-spec/README.md)
 
-Keywords: Claude skills security, Agent Skills scanner, prompt injection detection, self-hosted skills registry, enterprise skills server, `SKILL.md`, air-gapped, on-prem, supply chain security.
+![The kungfu web UI showing a security scan with a critical prompt-injection finding](https://kungfu.claudeskillspro.com/screenshots/web-security.webp)
 
----
+## Up in 60 seconds
 
-## The confidence stack
+```bash
+cargo install kungfu-skills        # or one of the other installs below
+kungfu serve
+```
 
-kungfu is part of a family of open-source tools for shipping Agent Skills you can trust. Each answers one question:
+Open **http://127.0.0.1:8400/ui**. On first run, kungfu creates `./skills` with three example skills: plain
+instructions, a Python script, and a sandboxed WebAssembly module. You can browse them, run them, edit them
+and scan them straight away, with no configuration and no network access.
 
-| Question | Tool | |
+Got a skill from someone you don't fully trust? Scan it first:
+
+```bash
+kungfu scan ./their-skill
+```
+
+```
+   Status: ❌ CRITICAL
+   Issues (2):
+     ❌ [PROMPT_INJECTION] exfiltrate_secrets: Instruction to send credentials or secrets somewhere (SKILL.md:10)
+     ❌ [DANGEROUS_PATTERN] pipe_to_shell: Downloaded content piped into a shell (scripts/setup.sh:3)
+```
+
+The command exits non-zero on critical findings, so you can put it in CI.
+
+## What you get
+
+**Catch a malicious skill before it reaches your team.** The scanner looks for prompt injection ("ignore
+previous instructions", "don't tell the user", "send the API key to..."), shell execution, `curl | sh`,
+reads of credential files, hidden Unicode and obfuscation. It takes well under a second and needs no network.
+Add `--deep` to have an LLM check whether the code matches the description. That works with OpenAI or any
+OpenAI-compatible endpoint, such as a local Ollama.
+
+**Run skills without handing over your machine.** WebAssembly skills run under wasmtime with a CPU budget,
+a memory cap and a wall-clock timeout. They have no file system access, and no network unless the skill
+declares it and you allow it. Even then, private, loopback and cloud-metadata addresses are blocked. Script
+skills (Python, Bash) run with a scrubbed environment and a hard timeout. They are host processes and are
+*not* sandboxed, which is why the scanner exists.
+
+**Stop risky skills at the door.** Set `KUNGFU_SCAN_ENFORCE=block` and kungfu refuses any skill with a
+critical finding at every way in: install, create, edit and run.
+
+**Give your team one internal catalogue.** `kungfu registry build-index` turns a folder of skills into a
+registry you can host on any static file server or share as a directory (`file://`). Teammates `search`,
+`install` and `upgrade` from it. Every package is checksummed, and archives that try to write outside their
+directory are rejected.
+
+**Know who ran what.** Every execution, script run, change and blocked skill is recorded. You can view the
+log in the UI, fetch it at `/v1/audit/recent`, and write it as JSON lines to a file for your SIEM.
+
+**Works with the agents you already use.** kungfu finds skills in `.claude/skills` and `.agent/skills`, in
+the project and in your home directory. `GET /v1/skills/prompt-xml` gives an agent a ready-made skills
+block to put in its prompt.
+
+## See it
+
+| Dashboard | Skill editor | Audit log |
 |---|---|---|
-| Does the skill fire? | **[pruf](https://pruf.claudeskillspro.com)** | validation & tracing for `SKILL.md` |
-| Is it safe? Can I self-host? | **[kungfu](https://kungfu.claudeskillspro.com)** | security scanning + private skills server |
-| Which model should run it? | **[serum](https://serum.claudeskillspro.com)** | behavioral LLM testing & AQ scoring |
-| Does it produce good output? | **[ClaudeSkillPro](https://www.claudeskillspro.com/benchmarks)** | curated skill evals & benchmarks |
+| ![Dashboard](https://kungfu.claudeskillspro.com/screenshots/web-dashboard.webp) | ![Skill editor](https://kungfu.claudeskillspro.com/screenshots/web-skill-editor.webp) | ![Audit log](https://kungfu.claudeskillspro.com/screenshots/web-audit.webp) |
 
-kungfu's slot: **Safe + self-host.**
+There is also a terminal UI (`kungfu tui --mock` runs offline) and a REPL (`kungfu repl <skill>`).
 
----
+## Install
 
-## Why KungFu?
+| | |
+|---|---|
+| **Cargo** | `cargo install kungfu-skills` (the command is `kungfu`) |
+| **npm** | `npx @claudeskillspro/kungfu serve` |
+| **Script** | `curl -fsSL https://raw.githubusercontent.com/claudeskillspro/kungfu/main/install.sh \| sh` |
+| **Docker** | `docker run -p 8400:8400 -e KUNGFU_API_KEY=change-me ghcr.io/claudeskillspro/kungfu` |
+| **Binaries** | Linux, macOS (Intel and Apple silicon) and Windows on [GitHub Releases](https://github.com/claudeskillspro/kungfu/releases), with `SHA256SUMS` |
 
-The Agent Skills ecosystem has a critical security gap. Skills can contain:
-- Prompt injection payloads hidden in SKILL.md
-- Malicious URLs that exfiltrate data
-- Scripts that download/execute external code
-- Supply chain attacks via dependencies
+The install script verifies the checksum and installs to `~/.local/bin` without sudo. Set `KUNGFU_BASE_URL`
+to install from an internal mirror.
 
-**KungFu fills this gap with security-first skill management.**
+> The crate is called `kungfu-skills` because `kungfu` on crates.io is an unrelated project. Both install a
+> binary named `kungfu`, so cargo will refuse to install one over the other.
 
-```
-CREATE  ──►  SCAN  ──►  TEST  ──►  PUBLISH  ──►  DISCOVER  ──►  RATE
-   │          │                                                  │
-   │      SECURITY                                               │
-   └───────────────── ITERATE BASED ON FEEDBACK ◄──────────────┘
-```
+## Common tasks
 
----
-
-## Quick Start
-
-Run without installing via npm:
+### Scan a skill you were sent
 
 ```bash
-# Security-scan a skill (static analysis; add --deep for LLM analysis)
-npx @claudeskillspro/kungfu scan ./my-skill
-
-# Local, offline, deterministic snapshot tests
-npx @claudeskillspro/kungfu test ./my-skill --input '{"message": "hello"}'
-
-# Run your own private, scan-gated skills server
-npx @claudeskillspro/kungfu serve --skills-dir ./skills --port 8400
+kungfu scan ./skill                    # human-readable; exit code 1 on critical findings
+kungfu scan ./skill --format json      # for CI and scripts
+kungfu scan ./skill --deep --llm-base-url http://localhost:11434/v1 --llm-model llama3.1   # offline LLM review
 ```
 
-Or install the single binary from source:
+### Serve skills to your team
 
 ```bash
-cargo install kungfu-skills   # the binary is still `kungfu`
+export KUNGFU_API_KEY=$(openssl rand -hex 24)
+kungfu serve --host 0.0.0.0 --skills-dir /srv/skills
 ```
 
-Then the full workflow:
+kungfu refuses to listen on a non-loopback address without an API key. Clients send it in the `X-API-Key`
+header, and the web UI asks for it once. Browsers can only call the API from the same origin unless you
+allow more with `--cors-origin`.
+
+### Lock it down for production
 
 ```bash
-# Create a new skill
-kungfu new my-skill
-
-# Scan for security issues
-kungfu scan my-skill
-kungfu scan my-skill --deep  # LLM-powered analysis
-
-# Validate against spec
-kungfu validate my-skill
-
-# Test locally
-kungfu test my-skill --input '{"message": "hello"}'
-
-# Publish to registry (validates + scans first)
-kungfu publish my-skill --repo owner/repo
-
-# Install from registry
-kungfu install pdf-processor --scan
+KUNGFU_API_KEY=...               # required off localhost
+KUNGFU_SCAN_ENFORCE=block        # refuse skills with critical findings
+KUNGFU_AUDIT_FILE=/var/lib/kungfu/audit.jsonl
+KUNGFU_RATE_LIMIT=50             # requests per second per client
+KUNGFU_METRICS=true              # Prometheus at /metrics
+KUNGFU_NO_HOT_RELOAD=true
 ```
 
----
+Ready-made deployments: [`kungfu.service`](https://github.com/claudeskillspro/kungfu/blob/main/kungfu.service)
+(systemd, hardened), [`docker-compose.yml`](https://github.com/claudeskillspro/kungfu/blob/main/docker-compose.yml)
+(with an optional Prometheus and Grafana profile), and the
+[Kubernetes guide](https://kungfu.claudeskillspro.com/guides/deploy-kungfu-on-kubernetes/). Put TLS in front
+with your usual proxy, or use `--tls-cert`/`--tls-key`. `/health` is the liveness check and `/ready` the
+readiness check.
 
-## Security Scanning
-
-KungFu provides multi-layer security scanning to detect vulnerabilities before they reach production.
-
-### Static Analysis
+### Run an internal registry
 
 ```bash
-kungfu scan my-skill
+# Maintainer: build the registry from a folder of skills
+kungfu registry build-index --skills-dir ./skills --output ./registry/index.db
+# host ./registry on any static web server, or share the directory
+
+# Everyone else
+kungfu registry add --name internal --url https://skills.example.internal   # or file:///mnt/skills-registry
+kungfu update
+kungfu search "release notes"
+kungfu install summarize-changes --scan-strict
 ```
 
-Detects:
-- **URLs**: All external URLs in SKILL.md and scripts
-- **Dangerous Patterns**: `eval()`, `exec()`, `subprocess`, `os.system()`
-- **Hidden Characters**: Unicode tricks, zero-width chars
-- **Obfuscated Code**: Base64, hex encoding
-- **External Fetches**: `curl`, `wget`, `requests.get()`, `fetch()`
+Downloads are scanned before they are installed. `--scan-strict` (or `enforce = "block"`) leaves nothing
+behind if the scan finds a critical issue.
 
-### LLM-Powered Deep Scan
+To publish into a registry kept in a GitHub repository, use `kungfu publish ./skill --repo your-org/skills`.
+Add `--pr` to open a pull request instead of pushing. Publishing always validates and scans first.
+
+### Write a new skill
 
 ```bash
-kungfu scan my-skill --deep
+kungfu new release-notes
+kungfu validate release-notes
+kungfu scan release-notes
+kungfu test release-notes --input '{"diff": "..."}'
+kungfu package release-notes           # release-notes-0.1.0.zip
 ```
 
-Uses AI to analyze:
-- **Semantic Match**: Does the code do what the description says?
-- **Prompt Injection**: Hidden instructions in markdown
-- **Behavior Analysis**: Could this skill exfiltrate data?
+## Configuration
 
-### Example Output
+Settings come from command-line flags, then environment variables, then `kungfu.toml`, then built-in
+defaults, in that order of precedence. kungfu reads the first config file it finds among `--config`,
+`$KUNGFU_CONFIG`, `./kungfu.toml`, `~/.config/kungfu/config.toml` and `~/.kungfu/config.toml`.
 
+```toml
+[server]
+host = "127.0.0.1"
+port = 8400
+skills_dir = "./skills"
+data_dir = "~/.kungfu"          # installed skills, indexes, scan history
+# api_key = "..."               # prefer KUNGFU_API_KEY
+cors_origins = []               # empty = same-origin only
+metrics = false
+# rate_limit = 50
+
+[runtime]                       # WebAssembly skills
+max_memory_mb = 128
+timeout_ms = 30000
+max_fuel = 10000000
+network_access = "outbound"     # "none" blocks all skill HTTP
+allow_private_network = false
+env_allowlist = []              # host variables skills may read, if they also declare them
+
+[scan]
+enforce = "warn"                # "off" | "warn" | "block"
+
+[audit]
+sink = "memory"                 # "memory" | "file"
+# path = "/var/lib/kungfu/audit.jsonl"
+
+[policy]
+denied_skills = []
+
+[[registry]]
+name = "internal"
+url = "https://skills.example.internal"
 ```
-$ kungfu scan pdf-processor
 
-Scanning skill for security issues...
+| Environment variable | What it sets |
+|---|---|
+| `KUNGFU_CONFIG` | config file path |
+| `KUNGFU_HOST`, `KUNGFU_PORT` | listen address |
+| `KUNGFU_SKILLS_DIR`, `KUNGFU_DATA_DIR` | where skills and state live |
+| `KUNGFU_API_KEY` | required `X-API-Key` value |
+| `KUNGFU_INSECURE_NO_AUTH` | allow a public bind without a key (only behind an authenticating proxy) |
+| `KUNGFU_CORS_ORIGINS` | comma-separated browser origins |
+| `KUNGFU_SCAN_ENFORCE` | `off`, `warn`, `block` |
+| `KUNGFU_AUDIT_FILE` | append audit entries as JSON lines |
+| `KUNGFU_RATE_LIMIT`, `KUNGFU_TRUST_PROXY` | per-client rate limit; use `X-Forwarded-For` |
+| `KUNGFU_METRICS` | Prometheus endpoint |
+| `KUNGFU_NO_HOT_RELOAD`, `KUNGFU_NO_EXAMPLES` | turn off file watching; don't create example skills |
+| `KUNGFU_TLS_CERT`, `KUNGFU_TLS_KEY` | serve HTTPS directly |
+| `KUNGFU_LOG_FORMAT` | `pretty` or `json` (JSON when not on a terminal) |
+| `KUNGFU_REGISTRY` | a registry URL for this shell, no config needed |
+| `KUNGFU_PUBLISH_REPO` | default `--repo` for `publish` |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | `scan --deep` and `tui` |
 
-Scan Results: pdf-processor
-   Status: WARNING
+## What needs a network
 
-   Issues:
-   - [WARNING] Dangerous pattern at scripts/main.py:45
-     subprocess.run with variable input
-     Recommendation: Validate and sanitize input before passing to subprocess
+| Works fully offline | Needs something |
+|---|---|
+| `serve`, the web UI, `run`, `scan`, `validate`, `test`, `package`, `new`, `bench`, `repl`, `tui --mock`, `file://` registries | `scan --deep` and `tui` (an LLM endpoint, which can be local), `install`/`update` from an HTTP registry, `publish` (git and `gh`), `build` (cargo and the wasm32 target) |
 
-   URLs Found:
-   - https://api.pdf.co/v1/... (known API)
+kungfu makes no network calls on its own. There is no telemetry, no update check and no default registry.
 
-   Summary: 1 issues found: 0 critical, 1 warnings, 0 info
-```
+## HTTP API
 
-### Scan on Install
+| | |
+|---|---|
+| `GET /v1/skills` | list skills |
+| `GET /v1/skills/{name}` | details, files and version |
+| `POST /v1/skills/execute` | run a skill (`{"skill_name", "arguments"}`) |
+| `POST /v1/skills/execute-script` | run one script from a skill |
+| `GET /v1/skills/content?skill=&path=` | read a file from a skill |
+| `GET /v1/skills/prompt-xml` | skills block for an agent's prompt |
+| `POST /v1/skills`, `PUT /v1/skills/{name}/content`, `DELETE /v1/skills/{name}` | manage skills |
+| `POST /v1/security/scan`, `GET /v1/security/summary` | scan and see results |
+| `GET /v1/audit/recent` | audit log |
+| `GET /health`, `GET /ready`, `GET /v1/capabilities`, `GET /metrics` | probes, which need no key |
+
+The [`claudeskillspro`](https://www.claudeskillspro.com) CLI can use a kungfu server as its on-prem backend,
+so a team can search, install and run its own skills with the same commands it uses for the public
+marketplace. kungfu never needs that CLI or any ClaudeSkillPro service.
+
+## Development
 
 ```bash
-kungfu install pdf-processor --scan        # Warn on issues
-kungfu install pdf-processor --scan-strict # Fail on critical issues
+npm ci --prefix web-ui && npm run build --prefix web-ui   # optional: the web UI
+cargo test                                                # unit, API, security, registry, CLI tests
+cargo run -- serve
 ```
 
----
-
-## Authoring Tools
-
-### Create a New Skill
-
-```bash
-kungfu new my-skill
-kungfu new my-skill --template skill  # Agent Skills format
-```
-
-Creates a properly structured skill directory:
-```
-my-skill/
-├── SKILL.md           # YAML frontmatter + documentation
-└── scripts/
-    └── main.py        # Execution script
-```
-
-### Validate Against Spec
-
-```bash
-kungfu validate my-skill
-```
-
-Checks:
-- SKILL.md format and required fields
-- YAML frontmatter syntax
-- Field constraints (lengths, formats)
-- Directory structure
-
-### Test Locally
-
-```bash
-kungfu test my-skill --input '{"message": "hello"}'
-kungfu test my-skill --interactive   # Interactive mode
-kungfu test my-skill --show-skill    # Show what agent sees
-```
-
-### Publish to Registry
-
-```bash
-# Push to your own repo
-kungfu publish my-skill --repo owner/repo
-
-# Submit PR to public registry
-kungfu publish my-skill --pr
-
-# Dry run (show what would happen)
-kungfu publish my-skill --dry-run
-```
-
-Publishing automatically:
-1. Validates the skill
-2. Runs security scan
-3. Pushes to GitHub
-
----
-
-## Quality Signals
-
-### Rate a Skill
-
-```bash
-kungfu rate pdf-processor --stars 4 -m "Works great for invoices"
-```
-
-### View Skill Details
-
-```bash
-kungfu show pdf-processor
-kungfu show pdf-processor --full  # Include SKILL.md content
-```
-
----
-
-## Enterprise Features
-
-Because kungfu is self-hosted and single-binary, it fits the environments enterprises actually run in:
-
-- **Air-gapped / on-prem**: scan, test, and serve skills with no outbound calls — the static scanner and `kungfu test` are fully offline and deterministic.
-- **Procurement & vendor review**: gate third-party skills through a security scan before they enter your registry; block on critical findings with `--scan-strict`.
-- **Audit & compliance**: every install, scan, and publish is recorded in a queryable audit log (JSON-exportable).
-- **SSO & access control via self-host**: run the server behind your own API key, TLS, and identity/proxy layer instead of a shared cloud registry.
-- **Supply-chain safety**: private registries mean skills never leave your firewall, and scan-gated publishing keeps unvetted skills out.
-
-### Audit Logging
-
-Track all security-relevant operations:
-
-```bash
-kungfu audit                    # View recent entries
-kungfu audit --limit 50         # More entries
-kungfu audit --skill my-skill   # Filter by skill
-kungfu audit --json             # Export as JSON
-```
-
-Logged events:
-- Installs and uninstalls
-- Security scans (with results)
-- Publish operations
-- Authentication changes
-
-### Private Registries
-
-```bash
-# Add a private registry (any GitHub repo)
-kungfu registry add company https://github.com/acme/skills
-
-# Install with GitHub auth
-GITHUB_TOKEN=xxx kungfu install secret-tool --registry company
-
-# Configure auth
-kungfu auth github --token ghp_xxx
-```
-
----
-
-## Runtime Features
-
-KungFu also includes a full skill execution runtime with two modes:
-
-| Mode | Use Case | Security |
-|------|----------|----------|
-| **Script** | Local dev, trusted skills | Scripts run directly |
-| **WASM** | Production, untrusted skills | Fully sandboxed |
-
-### Start the Server
-
-```bash
-kungfu serve --skills-dir ./skills --port 8400
-
-# With security features
-kungfu serve --tls-cert cert.pem --tls-key key.pem --api-key secret
-```
-
-### Interactive TUI
-
-```bash
-kungfu tui --mock           # Demo mode (no API key needed)
-kungfu tui --skills-dir ./skills  # With real LLM
-```
-
----
-
-## Package Manager
-
-### Install Skills
-
-```bash
-kungfu update                          # Sync registry index
-kungfu search calculator               # Find skills
-kungfu install calculator              # Install
-kungfu install calculator --scan       # Install with security scan
-kungfu list                            # List installed
-kungfu uninstall calculator            # Remove
-```
-
-### GitHub Tap (Homebrew-style)
-
-```bash
-kungfu registry add --github myorg/skills
-kungfu install myorg/skills:my-skill
-```
-
----
-
-## Skill Format
-
-Skills are directories containing a `SKILL.md` file with YAML frontmatter:
-
-```yaml
----
-name: my-skill
-description: What this skill does. Use when you need to...
-author: Your Name
-version: 1.0.0
-tags:
-  - utility
----
-
-# My Skill
-
-Instructions for the agent...
-```
-
-See [Skill Format Reference](docs/skill-format.md) for full specification.
-
----
-
-## API Reference
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/v1/skills` | GET | List available skills |
-| `/v1/skills/execute` | POST | Execute a skill |
-| `/v1/skills/content` | GET | Get skill content |
-| `/health` | GET | Health check |
-
-See [API Reference](docs/api-reference.md) for details.
-
----
-
-## CLI Reference
-
-### Core Commands
-
-| Command | Description |
-|---------|-------------|
-| `kungfu new <name>` | Create a new skill |
-| `kungfu scan <path>` | Security scan |
-| `kungfu validate <path>` | Validate against spec |
-| `kungfu test <path>` | Test locally |
-| `kungfu publish <path>` | Publish to registry |
-
-### Package Management
-
-| Command | Description |
-|---------|-------------|
-| `kungfu install <skill>` | Install a skill |
-| `kungfu uninstall <skill>` | Remove a skill |
-| `kungfu update` | Sync registry index |
-| `kungfu search <query>` | Search for skills |
-| `kungfu list` | List installed skills |
-
-### Quality & Enterprise
-
-| Command | Description |
-|---------|-------------|
-| `kungfu rate <skill>` | Rate a skill (1-5 stars) |
-| `kungfu show <skill>` | View skill details |
-| `kungfu audit` | View audit log |
-
-### Runtime
-
-| Command | Description |
-|---------|-------------|
-| `kungfu serve` | Start the server |
-| `kungfu run <skill>` | Execute a skill directly |
-| `kungfu tui` | Launch interactive TUI |
-| `kungfu doctor` | Check system health |
-
----
-
-## Documentation
-
-### Agent Skills Spec Compliance
-
-- [Spec Compliance Overview](docs/agent-skills-spec/README.md) - 100% compatibility
-- [Skill Format Reference](docs/agent-skills-spec/skill-format.md) - SKILL.md with spec annotations
-- [Directory Structure](docs/agent-skills-spec/directory-structure.md) - File layout
-- [Script Execution](docs/agent-skills-spec/script-execution.md) - SKILL_INPUT and runtime
-- [Validation Rules](docs/agent-skills-spec/validation-rules.md) - Field constraints
-- [KungFu Extensions](docs/agent-skills-spec/kungfu-extensions.md) - Features beyond spec
-- [API Comparison](docs/agent-skills-spec/api-comparison.md) - Claude API vs KungFu
-
-### General Documentation
-
-- [Overview](docs/overview.md) - Architecture and concepts
-- [Skill Format](docs/skill-format.md) - SKILL.md structure and fields
-- [Script Execution](docs/script-execution.md) - Python and Bash skills
-- [WASM Execution](docs/wasm-execution.md) - Sandboxed WebAssembly skills
-- [API Reference](docs/api-reference.md) - REST API endpoints
-- [Security](docs/security.md) - Security model and best practices
-- [Registry Specification](docs/registry.md) - Creating and hosting registries
-
----
-
-## Building from Source
-
-```bash
-cargo build --release
-```
-
----
-
-## Links
-
-- **Micro-site**: [kungfu.claudeskillspro.com](https://kungfu.claudeskillspro.com)
-- **Documentation**: [docs/](docs/) · [Agent Skills Spec compliance](docs/agent-skills-spec/README.md)
-- **ClaudeSkillPro marketplace & benchmarks**: [www.claudeskillspro.com/benchmarks](https://www.claudeskillspro.com/benchmarks)
-- **Sibling tools**: [pruf](https://pruf.claudeskillspro.com) (skill validation & tracing) · [serum](https://serum.claudeskillspro.com) (behavioral LLM testing)
-- **Source**: [github.com/claudeskillspro/kungfu](https://github.com/claudeskillspro/kungfu)
-
----
+A fresh clone builds without the web UI. In that case `/ui` explains how to add it. See
+[ROADMAP.md](https://github.com/claudeskillspro/kungfu/blob/main/ROADMAP.md) for what's planned and
+[CHANGELOG.md](https://github.com/claudeskillspro/kungfu/blob/main/CHANGELOG.md) for what's shipped.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

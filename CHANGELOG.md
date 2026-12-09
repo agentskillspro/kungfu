@@ -1,0 +1,45 @@
+# Changelog
+
+## 0.1.0 — first public release
+
+**Useful on first run**
+- `kungfu serve` in an empty directory creates `./skills` with three working
+  examples and prints where the web UI is. The web UI is built into the binary.
+- One-line installs: cargo, npm (`npx`), a verified install script, Docker
+  (`ghcr.io/claudeskillspro/kungfu`) and prebuilt binaries for 5 platforms.
+
+**Scanning**
+- Prompt-injection detection (instruction override, concealment from the user,
+  credential exfiltration, role override, hidden HTML instructions) and
+  `curl | sh` detection, each tagged with a category.
+- `scan --format json` prints only JSON; `scan --deep` works with any
+  OpenAI-compatible endpoint, including local models.
+- `[scan] enforce = "block"` refuses skills with critical findings on install,
+  create, edit and execute.
+
+**Sandbox and server hardening**
+- WASM: wall-clock timeouts now interrupt running code; memory is capped; HTTP
+  requires a declared capability and cannot reach private or metadata
+  addresses; environment access is operator-allowlisted.
+- Scripts: scrubbed environment, loader/interpreter variables rejected, hard
+  timeout, output captured without deadlocks.
+- No public bind without an API key; same-origin CORS by default; constant-time
+  key comparison; path traversal and zip-slip closed; rate limiting fixed.
+
+**Registry**
+- `registry build-index` produces an installable registry (index + packages);
+  `file://` registries for air-gapped teams; downloads are scanned in a staging
+  directory before they are installed.
+- `registry add/remove` and `auth` edit the config file.
+- `publish` targets your registry repository (`--repo`, optional `--pr`).
+
+**Operations**
+- `kungfu.toml` is found automatically; every serve setting has a `KUNGFU_*`
+  environment variable; `--data-dir`.
+- `/ready`, JSON logs, Prometheus metrics, audit log to a JSON-lines file.
+- Hot reload picks up added, edited and removed skills.
+
+**Removed**
+- `rate` (it had no backend) and `registry sync` (never implemented).
+- An unused package-signature module whose verification was not real
+  cryptography. Package signing is on the roadmap.

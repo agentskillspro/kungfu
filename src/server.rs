@@ -1609,6 +1609,7 @@ async fn delete_skill(
     let files_count = count_files_recursive(&canonical_skill)?;
     std::fs::remove_dir_all(&canonical_skill)?;
 
+    audit(&state, &name, AuditEvent::SkillDeleted, None, true, None);
     info!(skill = %name, files = files_count, "Deleted skill");
 
     Ok(Json(DeleteSkillResponse {

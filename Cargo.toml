@@ -22,6 +22,7 @@ include = [
     "/README.md",
     "/LICENSE",
     "/CHANGELOG.md",
+    "/ROADMAP.md",
 ]
 keywords = ["skills", "security", "scanner", "claude", "sandbox"]
 categories = ["command-line-utilities", "wasm", "web-programming"]
