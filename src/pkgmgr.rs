@@ -30,7 +30,7 @@ use crate::error::{Error, Result};
 ///
 /// Note the AgentSkillsPro API is not a drop-in value here — it speaks
 /// `/v1/marketplace/search`, not the `/api/search` shape `RegistryType::SkillsSh`
-/// assumes. Use the `claudeskillspro` CLI for the public marketplace.
+/// assumes. Use the `asp` CLI for the public marketplace.
 #[allow(dead_code)] // default used once registry-sync lands
 pub const DEFAULT_REGISTRY: &str = "";
 
