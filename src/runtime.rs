@@ -106,7 +106,9 @@ impl WasmRuntime {
             .as_ref()
             .ok_or_else(|| Error::SkillExecution("No WASM module found for skill".to_string()))?;
 
-        let module = self.get_or_compile_module(&skill.manifest.name, wasm_bytes)?;
+        let module = self
+            .get_or_compile_module(&skill.manifest.name, wasm_bytes.clone())
+            .await?;
 
         // A variable reaches the skill only if the skill declares it and the
         // operator allowlisted it in `[runtime] env_allowlist`.
@@ -134,21 +136,24 @@ impl WasmRuntime {
         .map_err(|e| Error::WasmRuntime(format!("Execution task failed: {}", e)))?
     }
 
-    /// Get cached module or compile new one
-    fn get_or_compile_module(&self, name: &str, wasm_bytes: &[u8]) -> Result<Module> {
-        let key = format!("{}:{}", name, hex::encode(Sha256::digest(wasm_bytes)));
-        let mut cache = self.module_cache.lock();
-
-        if let Some(module) = cache.get(&key) {
+    /// Get cached module or compile new one. Compilation runs on a blocking
+    /// thread without holding the cache lock, so it never stalls the async
+    /// runtime or other skills' lookups.
+    async fn get_or_compile_module(&self, name: &str, wasm_bytes: Vec<u8>) -> Result<Module> {
+        let key = format!("{}:{}", name, hex::encode(Sha256::digest(&wasm_bytes)));
+        if let Some(module) = self.module_cache.lock().get(&key) {
             debug!(skill = %name, "Using cached module");
             return Ok(module.clone());
         }
 
         debug!(skill = %name, "Compiling module");
-        let module = Module::new(&self.engine, wasm_bytes)
+        let engine = self.engine.clone();
+        let module = tokio::task::spawn_blocking(move || Module::new(&engine, &wasm_bytes))
+            .await
+            .map_err(|e| Error::WasmRuntime(format!("Compilation task failed: {}", e)))?
             .map_err(|e| Error::WasmRuntime(format!("Failed to compile module: {}", e)))?;
 
-        cache.put(key, module.clone());
+        self.module_cache.lock().put(key, module.clone());
         Ok(module)
     }
 
@@ -190,7 +195,12 @@ fn run_module(
         engine,
         SkillContext {
             wasi,
-            host: HostState::new(env_vars, network, handle),
+            host: HostState::new(
+                env_vars,
+                network,
+                handle,
+                start + Duration::from_millis(limits.timeout_ms),
+            ),
             limits: store_limits,
         },
     );
@@ -462,17 +472,45 @@ mod tests {
         assert_eq!(result.status, "error");
     }
 
-    #[test]
-    fn edited_module_is_recompiled() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn guest_logging_is_bounded() {
+        // 1000 x 60 KB log calls: without a budget that's 60 MB on the host.
+        let wat = r#"(module
+            (import "kungfu" "log_info" (func $log (param i32 i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 2048) "\02\00\00\00{}")
+            (func (export "execute") (param i32 i32) (result i32)
+                (local $i i32)
+                (loop $l
+                    (call $log (i32.const 0) (i32.const 60000))
+                    (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                    (br_if $l (i32.lt_u (local.get $i) (i32.const 1000))))
+                (i32.const 2048)))"#;
+        let result = runtime()
+            .execute(
+                &wat_skill(wat),
+                serde_json::json!({}),
+                limits(10_000, 64 << 20),
+            )
+            .await
+            .unwrap();
+        let logs = result.metadata.logs;
+        let total: usize = logs.iter().map(|l| l.len()).sum();
+        assert!(total < 300 * 1024, "kept {total} bytes of logs");
+        assert!(logs.last().unwrap().contains("log limit reached"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn edited_module_is_recompiled() {
         let rt = runtime();
-        rt.get_or_compile_module("same-name", ECHO_WAT.as_bytes())
+        let bytes = ECHO_WAT.as_bytes().to_vec();
+        rt.get_or_compile_module("same-name", bytes.clone())
+            .await
             .unwrap();
-        rt.get_or_compile_module("same-name", ECHO_WAT.as_bytes())
-            .unwrap();
+        rt.get_or_compile_module("same-name", bytes).await.unwrap();
         assert_eq!(rt.module_cache.lock().len(), 1);
-        let other = ECHO_WAT.replace("2048", "3072");
-        rt.get_or_compile_module("same-name", other.as_bytes())
-            .unwrap();
+        let other = ECHO_WAT.replace("2048", "3072").into_bytes();
+        rt.get_or_compile_module("same-name", other).await.unwrap();
         assert_eq!(rt.module_cache.lock().len(), 2);
     }
 

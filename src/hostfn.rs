@@ -24,6 +24,14 @@ const MAX_HTTP_BODY: usize = 1024 * 1024;
 const HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Most log entries kept per execution.
 const MAX_LOG_ENTRIES: usize = 1000;
+/// Longest single log message copied out of guest memory.
+const MAX_LOG_MESSAGE: usize = 8 * 1024;
+/// Total log bytes kept per execution.
+const MAX_LOG_BYTES: usize = 256 * 1024;
+/// Longest URL, header value or env key accepted from a guest.
+const MAX_SMALL_STRING: usize = 8 * 1024;
+/// Largest request body a guest may send.
+const MAX_REQUEST_BODY: usize = 1024 * 1024;
 
 /// What network access a skill execution has.
 #[derive(Debug, Clone, Default)]
@@ -48,6 +56,11 @@ pub struct HostState {
     pub handle: tokio::runtime::Handle,
     /// Last HTTP response (for response body retrieval)
     pub last_http_response: Mutex<StoredHttpResponse>,
+    /// Bytes of log output kept so far
+    log_bytes: Mutex<usize>,
+    /// When the execution's wall-clock budget runs out. Host calls that
+    /// block (HTTP) must finish by then; epoch interruption can't stop them.
+    pub deadline: std::time::Instant,
 }
 
 impl HostState {
@@ -55,6 +68,7 @@ impl HostState {
         env_vars: HashMap<String, String>,
         network: NetworkPolicy,
         handle: tokio::runtime::Handle,
+        deadline: std::time::Instant,
     ) -> Self {
         Self {
             logs: Mutex::new(Vec::new()),
@@ -62,18 +76,31 @@ impl HostState {
             network,
             handle,
             last_http_response: Mutex::new(StoredHttpResponse::default()),
+            log_bytes: Mutex::new(0),
+            deadline,
         }
     }
 
-    fn push_log(&self, level: LogLevel, message: String) {
+    /// Keep a log line if the execution's log budget allows. Returns whether
+    /// it was kept (only kept lines are also sent to the server's log).
+    fn push_log(&self, level: LogLevel, message: String) -> bool {
         let mut logs = self.logs.lock();
-        if logs.len() < MAX_LOG_ENTRIES {
-            logs.push(LogEntry {
-                level,
-                message,
-                timestamp: chrono::Utc::now(),
-            });
+        let mut bytes = self.log_bytes.lock();
+        if logs.len() >= MAX_LOG_ENTRIES || *bytes >= MAX_LOG_BYTES {
+            return false;
         }
+        *bytes += message.len();
+        let message = if *bytes >= MAX_LOG_BYTES || logs.len() + 1 == MAX_LOG_ENTRIES {
+            format!("{}\n[log limit reached; further output dropped]", message)
+        } else {
+            message
+        };
+        logs.push(LogEntry {
+            level,
+            message,
+            timestamp: chrono::Utc::now(),
+        });
+        true
     }
 
     pub fn take_logs(&self) -> Vec<LogEntry> {
@@ -121,9 +148,10 @@ where
         "kungfu",
         "log_info",
         |mut caller: Caller<'_, T>, ptr: i32, len: i32| {
-            if let Some(msg) = read_string(&mut caller, ptr, len) {
-                tracing::info!(target: "skill", "{}", msg);
-                caller.data().as_ref().push_log(LogLevel::Info, msg);
+            if let Some(msg) = read_log_message(&mut caller, ptr, len) {
+                if caller.data().as_ref().push_log(LogLevel::Info, msg.clone()) {
+                    tracing::info!(target: "skill", "{}", msg);
+                }
             }
         },
     )?;
@@ -133,9 +161,10 @@ where
         "kungfu",
         "log_warn",
         |mut caller: Caller<'_, T>, ptr: i32, len: i32| {
-            if let Some(msg) = read_string(&mut caller, ptr, len) {
-                tracing::warn!(target: "skill", "{}", msg);
-                caller.data().as_ref().push_log(LogLevel::Warn, msg);
+            if let Some(msg) = read_log_message(&mut caller, ptr, len) {
+                if caller.data().as_ref().push_log(LogLevel::Warn, msg.clone()) {
+                    tracing::warn!(target: "skill", "{}", msg);
+                }
             }
         },
     )?;
@@ -145,9 +174,14 @@ where
         "kungfu",
         "log_error",
         |mut caller: Caller<'_, T>, ptr: i32, len: i32| {
-            if let Some(msg) = read_string(&mut caller, ptr, len) {
-                tracing::error!(target: "skill", "{}", msg);
-                caller.data().as_ref().push_log(LogLevel::Error, msg);
+            if let Some(msg) = read_log_message(&mut caller, ptr, len) {
+                if caller
+                    .data()
+                    .as_ref()
+                    .push_log(LogLevel::Error, msg.clone())
+                {
+                    tracing::error!(target: "skill", "{}", msg);
+                }
             }
         },
     )?;
@@ -157,9 +191,14 @@ where
         "kungfu",
         "log_debug",
         |mut caller: Caller<'_, T>, ptr: i32, len: i32| {
-            if let Some(msg) = read_string(&mut caller, ptr, len) {
-                tracing::debug!(target: "skill", "{}", msg);
-                caller.data().as_ref().push_log(LogLevel::Debug, msg);
+            if let Some(msg) = read_log_message(&mut caller, ptr, len) {
+                if caller
+                    .data()
+                    .as_ref()
+                    .push_log(LogLevel::Debug, msg.clone())
+                {
+                    tracing::debug!(target: "skill", "{}", msg);
+                }
             }
         },
     )?;
@@ -184,7 +223,7 @@ where
          out_ptr: i32,
          out_cap: i32|
          -> i32 {
-            let key = match read_string(&mut caller, key_ptr, key_len) {
+            let key = match read_string(&mut caller, key_ptr, key_len, MAX_SMALL_STRING) {
                 Some(k) => k,
                 None => return -1,
             };
@@ -221,7 +260,7 @@ where
         "kungfu",
         "http_get",
         |mut caller: Caller<'_, T>, url_ptr: i32, url_len: i32| -> i32 {
-            let url = match read_string(&mut caller, url_ptr, url_len) {
+            let url = match read_string(&mut caller, url_ptr, url_len, MAX_SMALL_STRING) {
                 Some(u) => u,
                 None => return -1,
             };
@@ -245,15 +284,15 @@ where
          ct_ptr: i32,
          ct_len: i32|
          -> i32 {
-            let url = match read_string(&mut caller, url_ptr, url_len) {
+            let url = match read_string(&mut caller, url_ptr, url_len, MAX_SMALL_STRING) {
                 Some(u) => u,
                 None => return -1,
             };
-            let body = match read_string(&mut caller, body_ptr, body_len) {
+            let body = match read_string(&mut caller, body_ptr, body_len, MAX_REQUEST_BODY) {
                 Some(b) => b,
                 None => return -2,
             };
-            let content_type = match read_string(&mut caller, ct_ptr, ct_len) {
+            let content_type = match read_string(&mut caller, ct_ptr, ct_len, MAX_SMALL_STRING) {
                 Some(ct) => ct,
                 None => "application/json".to_string(),
             };
@@ -346,13 +385,29 @@ where
 }
 
 /// Read a string from WASM memory
-fn read_string<T>(caller: &mut Caller<'_, T>, ptr: i32, len: i32) -> Option<String> {
+fn read_string<T>(caller: &mut Caller<'_, T>, ptr: i32, len: i32, max: usize) -> Option<String> {
+    let len = usize::try_from(len).ok().filter(|l| *l <= max)?;
     let memory = caller.get_export("memory")?.into_memory()?;
     let data = memory.data(caller);
 
     let start = usize::try_from(ptr).ok()?;
-    let end = start.checked_add(usize::try_from(len).ok()?)?;
+    let end = start.checked_add(len)?;
     String::from_utf8(data.get(start..end)?.to_vec()).ok()
+}
+
+/// Copy at most MAX_LOG_MESSAGE bytes of a guest log message.
+fn read_log_message<T>(caller: &mut Caller<'_, T>, ptr: i32, len: i32) -> Option<String> {
+    let len = usize::try_from(len).ok()?;
+    let take = len.min(MAX_LOG_MESSAGE);
+    let memory = caller.get_export("memory")?.into_memory()?;
+    let data = memory.data(caller);
+    let start = usize::try_from(ptr).ok()?;
+    let bytes = data.get(start..start.checked_add(take)?)?;
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
+    if take < len {
+        text.push_str(&format!(" [truncated {} bytes]", len - take));
+    }
+    Some(text)
 }
 
 fn http_error(message: impl Into<String>) -> StoredHttpResponse {
@@ -439,7 +494,17 @@ fn http_request(
     let port = parsed.port_or_known_default().unwrap_or(443);
     let allow_private = policy.allow_private;
 
-    state.handle.block_on(async move {
+    // DNS, connect and the body read all count against the execution's
+    // remaining time (and at most HTTP_TIMEOUT).
+    let remaining = state
+        .deadline
+        .saturating_duration_since(std::time::Instant::now())
+        .min(HTTP_TIMEOUT);
+    if remaining.is_zero() {
+        return http_error("execution time limit reached");
+    }
+
+    let request = async move {
         let lookup_host = host
             .trim_start_matches('[')
             .trim_end_matches(']')
@@ -461,7 +526,7 @@ fn http_request(
         }
 
         let client = match reqwest::Client::builder()
-            .timeout(HTTP_TIMEOUT)
+            .timeout(remaining)
             .redirect(reqwest::redirect::Policy::none())
             .resolve(&lookup_host, addrs[0])
             .user_agent("kungfu-skill/1")
@@ -507,6 +572,11 @@ fn http_request(
             body: String::from_utf8_lossy(&bytes).into_owned(),
             error: None,
         }
+    };
+    state.handle.block_on(async move {
+        tokio::time::timeout(remaining, request)
+            .await
+            .unwrap_or_else(|_| http_error("request exceeded the execution time limit"))
     })
 }
 
@@ -524,7 +594,12 @@ mod tests {
     use super::*;
 
     fn state(policy: NetworkPolicy, handle: tokio::runtime::Handle) -> HostState {
-        HostState::new(HashMap::new(), policy, handle)
+        HostState::new(
+            HashMap::new(),
+            policy,
+            handle,
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
     }
 
     fn run(policy: NetworkPolicy, url: &str) -> StoredHttpResponse {
