@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import AppHeader from './components/common/AppHeader.vue'
+import ApiKeyPrompt from './components/common/ApiKeyPrompt.vue'
 import { useTheme } from './composables/useTheme'
 
 const { initTheme } = useTheme()
@@ -20,6 +21,7 @@ onMounted(() => {
         </transition>
       </router-view>
     </main>
+    <ApiKeyPrompt />
   </div>
 </template>
 

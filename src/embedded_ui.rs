@@ -11,8 +11,12 @@ use axum::{
 use rust_embed::Embed;
 
 /// Embedded web UI assets from the web-ui/dist directory
+///
+/// `allow_missing` lets a fresh clone build before the frontend has been
+/// built; the server then serves a placeholder at /ui.
 #[derive(Embed)]
 #[folder = "web-ui/dist"]
+#[allow_missing = true]
 #[prefix = ""]
 pub struct WebUiAssets;
 

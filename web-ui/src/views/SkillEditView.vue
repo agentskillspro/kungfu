@@ -6,7 +6,7 @@ import { skillsApi } from '../api/skills'
 import type { SkillDetails } from '../types/skill'
 import LoadingSpinner from '../components/common/LoadingSpinner.vue'
 import TabPanel from '../components/common/TabPanel.vue'
-import MonacoEditor from '../components/editor/MonacoEditor.vue'
+import CodeEditor from '../components/editor/CodeEditor.vue'
 import MetadataEditor from '../components/editor/MetadataEditor.vue'
 import ScriptManager from '../components/editor/ScriptManager.vue'
 import MarkdownPreview from '../components/editor/MarkdownPreview.vue'
@@ -178,6 +178,8 @@ function getFileLanguage(path: string): string {
     'ts': 'typescript',
     'yaml': 'yaml',
     'yml': 'yaml',
+    'toml': 'toml',
+    'bash': 'shell',
   }
   return map[ext || ''] || 'plaintext'
 }
@@ -387,7 +389,7 @@ const skillMdContent = computed(() => {
                     </div>
                   </div>
                   <div class="flex-1 min-h-0">
-                    <MonacoEditor
+                    <CodeEditor
                       v-model="fileContent"
                       :language="getFileLanguage(activeFile)"
                       height="100%"

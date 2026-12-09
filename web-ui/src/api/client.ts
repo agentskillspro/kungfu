@@ -1,6 +1,12 @@
-// Base API client configuration
+// Base API client.
+//
+// The UI is served by the kungfu server itself (at /ui), so API calls are
+// same-origin by default. Set VITE_API_BASE_URL only for a split dev setup;
+// `npm run dev` proxies /v1 to localhost:8400 instead.
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8400'
+import { apiKey, requestApiKey } from '../composables/useApiKey'
+
+const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL || ''
 
 export interface ApiError {
   error: string
@@ -11,67 +17,57 @@ export class ApiClient {
   private baseUrl: string
 
   constructor(baseUrl: string = API_BASE_URL) {
-    this.baseUrl = baseUrl
+    this.baseUrl = baseUrl.replace(/\/$/, '')
   }
 
-  async get<T>(path: string, params?: Record<string, string>): Promise<T> {
-    const url = new URL(path, this.baseUrl)
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        url.searchParams.append(key, value)
+  private url(path: string, params?: Record<string, string>): string {
+    const query = params ? `?${new URLSearchParams(params).toString()}` : ''
+    return `${this.baseUrl}${path}${query}`
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, params?: Record<string, string>): Promise<T> {
+    // A server started with an API key answers 401 until the user gives us
+    // the key; ask once, then retry.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const headers: Record<string, string> = {}
+      if (body !== undefined) headers['Content-Type'] = 'application/json'
+      if (apiKey.value) headers['X-API-Key'] = apiKey.value
+
+      const response = await fetch(this.url(path, params), {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
       })
-    }
 
-    const response = await fetch(url.toString())
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
-      throw new Error(error.error || response.statusText)
+      if (response.status === 401 && attempt === 0) {
+        const provided = await requestApiKey(Boolean(apiKey.value))
+        if (provided) continue
+      }
+      if (!response.ok) {
+        const error: ApiError = await response
+          .json()
+          .catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
+        throw new Error(error.error || response.statusText)
+      }
+      return response.json()
     }
-    return response.json()
+    throw new Error('API key required')
   }
 
-  async post<T>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
-      throw new Error(error.error || response.statusText)
-    }
-    return response.json()
+  get<T>(path: string, params?: Record<string, string>): Promise<T> {
+    return this.request<T>('GET', path, undefined, params)
   }
 
-  async put<T>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
-      throw new Error(error.error || response.statusText)
-    }
-    return response.json()
+  post<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('POST', path, body)
   }
 
-  async delete<T>(path: string): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      method: 'DELETE',
-    })
+  put<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('PUT', path, body)
+  }
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
-      throw new Error(error.error || response.statusText)
-    }
-    return response.json()
+  delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', path)
   }
 }
 

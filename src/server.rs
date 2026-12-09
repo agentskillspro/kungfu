@@ -477,26 +477,27 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
             warn!(path = %static_path.display(), "Static directory does not exist");
         }
     } else {
-        // No static directory configured. Use the embedded UI if it was compiled
-        // in via the `embedded-ui` feature; otherwise serve a small placeholder so
-        // `/ui` responds gracefully instead of 404-ing on an unbuilt frontend.
+        // No static directory configured: use the UI embedded at build time,
+        // or a placeholder that says how to get one.
         #[cfg(feature = "embedded-ui")]
-        if has_embedded_ui() {
-            app = app
-                .route("/ui", axum::routing::get(serve_embedded_ui))
-                .route("/ui/", axum::routing::get(serve_embedded_ui))
-                .route("/ui/*path", axum::routing::get(serve_embedded_ui));
-
-            info!("Web UI enabled at /ui (embedded)");
-        }
-
+        let embedded = has_embedded_ui();
         #[cfg(not(feature = "embedded-ui"))]
-        {
+        let embedded = false;
+
+        if embedded {
+            #[cfg(feature = "embedded-ui")]
+            {
+                app = app
+                    .route("/ui", axum::routing::get(serve_embedded_ui))
+                    .route("/ui/", axum::routing::get(serve_embedded_ui))
+                    .route("/ui/*path", axum::routing::get(serve_embedded_ui));
+            }
+            info!("Web UI enabled at /ui (embedded)");
+        } else {
             app = app
                 .route("/ui", axum::routing::get(ui_not_bundled))
                 .route("/ui/", axum::routing::get(ui_not_bundled));
-
-            info!("Web UI not bundled (rebuild with --features embedded-ui); /ui returns a placeholder");
+            warn!("This build has no web UI; /ui returns a placeholder");
         }
     }
 
@@ -703,15 +704,14 @@ async fn metrics_handler() -> String {
     }
 }
 
-/// Placeholder for the `/ui` routes when the binary was built without the
-/// `embedded-ui` feature (the Vue frontend is not bundled).
-#[cfg(not(feature = "embedded-ui"))]
+/// Placeholder for `/ui` when the binary has no web UI (built without the
+/// `embedded-ui` feature, or before `web-ui/dist` existed).
 async fn ui_not_bundled() -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::NOT_FOUND,
         Json(serde_json::json!({
             "error": "web_ui_not_bundled",
-            "message": "This build does not include the web UI. Rebuild with `--features embedded-ui` (after building web-ui/dist), or set a static_dir in the server config.",
+            "message": "This build does not include the web UI. Install a release build (cargo install kungfu-skills, or a binary from GitHub Releases), or from source run `npm ci && npm run build` in web-ui/ and rebuild. The API at /v1 works either way.",
         })),
     )
 }
