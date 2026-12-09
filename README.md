@@ -244,7 +244,7 @@ kungfu makes no network calls on its own. There is no telemetry, no update check
 | `GET /v1/audit/recent` | audit log |
 | `GET /health`, `GET /ready`, `GET /v1/capabilities`, `GET /metrics` | probes, which need no key |
 
-The [`claudeskillspro`](https://www.agentskillspro.com) CLI can use a kungfu server as its on-prem backend,
+The [`asp`](https://www.agentskillspro.com) CLI (npm package `agentskillspro`) can use a kungfu server as its on-prem backend,
 so a team can search, install and run its own skills with the same commands it uses for the public
 marketplace. kungfu never needs that CLI or any AgentSkillsPro service.
 

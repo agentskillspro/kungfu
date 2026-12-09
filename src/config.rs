@@ -434,7 +434,7 @@ impl Default for RegistryConfig {
             // Point it somewhere real with `KUNGFU_REGISTRY`, or a `[[registry]]`
             // entry in the config — which is how a self-hosted deployment is
             // meant to be set up anyway. For the public marketplace, use the
-            // `claudeskillspro` CLI.
+            // `asp` CLI.
             name: "local".to_string(),
             url: std::env::var("KUNGFU_REGISTRY").unwrap_or_default(),
             priority: 100,

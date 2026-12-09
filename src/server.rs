@@ -458,7 +458,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/health", get(health_check))
         .route("/ready", get(readiness))
         // Registered here rather than inside `api_routes` so it stays outside
-        // the X-API-Key middleware: the `claudeskillspro` CLI probes this before
+        // the X-API-Key middleware: the `asp` CLI probes this before
         // it has any credentials configured, and it reveals nothing the README
         // does not.
         .route("/v1/capabilities", get(capabilities))
@@ -683,7 +683,7 @@ async fn health_check() -> Json<HealthResponse> {
 
 /// GET /v1/capabilities - what this server can do.
 ///
-/// The `claudeskillspro` CLI talks to either this server or the AgentSkillsPro
+/// The `asp` CLI talks to either this server or the AgentSkillsPro
 /// API, and the two are not equivalent -- this one executes skills, that one
 /// sells them. Rather than infer that from a 404, which is indistinguishable
 /// from a typo or a proxy in the way, the CLI asks.
