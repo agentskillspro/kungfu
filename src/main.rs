@@ -44,16 +44,26 @@ use error::{Error, Result};
 #[command(author, version, about, long_about = None)]
 #[command(propagate_version = true)]
 struct Cli {
-    /// Path to configuration file
-    #[arg(short, long, global = true)]
+    /// Path to configuration file (default: ./kungfu.toml, then
+    /// ~/.config/kungfu/config.toml, then ~/.kungfu/config.toml)
+    #[arg(short, long, global = true, env = "KUNGFU_CONFIG")]
     config: Option<PathBuf>,
+
+    /// State directory for installed skills, indexes and databases
+    /// [default: ~/.kungfu]
+    #[arg(long, global = true, env = "KUNGFU_DATA_DIR")]
+    data_dir: Option<PathBuf>,
 
     /// Enable verbose logging
     #[arg(short, long, global = true)]
     verbose: bool,
 
-    /// Output logs as JSON
-    #[arg(long, global = true)]
+    /// Log format: "pretty" (default on a terminal) or "json"
+    #[arg(long, global = true, env = "KUNGFU_LOG_FORMAT", value_parser = ["pretty", "json"])]
+    log_format: Option<String>,
+
+    /// Output logs as JSON (same as --log-format json)
+    #[arg(long, global = true, hide = true)]
     json_logs: bool,
 
     #[command(subcommand)]
@@ -64,21 +74,21 @@ struct Cli {
 enum Commands {
     /// Start the KungFu runtime server
     Serve {
-        /// Directory containing skills
-        #[arg(short, long, default_value = "./skills")]
-        skills_dir: PathBuf,
+        /// Directory containing skills [default: ./skills]
+        #[arg(short, long, env = "KUNGFU_SKILLS_DIR")]
+        skills_dir: Option<PathBuf>,
 
-        /// Host to bind to
-        #[arg(long, default_value = "127.0.0.1")]
-        host: String,
+        /// Host to bind to [default: 127.0.0.1]
+        #[arg(long, env = "KUNGFU_HOST")]
+        host: Option<String>,
 
-        /// Port to listen on
-        #[arg(short, long, default_value = "8400")]
-        port: u16,
+        /// Port to listen on [default: 8400]
+        #[arg(short, long, env = "KUNGFU_PORT")]
+        port: Option<u16>,
 
-        /// Enable hot reload (watch for skill changes)
-        #[arg(long, default_value = "true")]
-        hot_reload: bool,
+        /// Don't watch the skills directory for changes
+        #[arg(long, env = "KUNGFU_NO_HOT_RELOAD")]
+        no_hot_reload: bool,
 
         /// TLS certificate file (PEM format) - enables HTTPS
         #[arg(long)]
@@ -88,27 +98,45 @@ enum Commands {
         #[arg(long)]
         tls_key: Option<PathBuf>,
 
-        /// API key for authentication (X-API-Key header)
-        #[arg(long, env = "KUNGFU_API_KEY")]
+        /// API key required in the X-API-Key header
+        #[arg(long, env = "KUNGFU_API_KEY", hide_env_values = true)]
         api_key: Option<String>,
 
-        /// Enable rate limiting (requests per second)
-        #[arg(long)]
+        /// Allow listening on a non-loopback address without an API key
+        #[arg(long, env = "KUNGFU_INSECURE_NO_AUTH")]
+        insecure_no_auth: bool,
+
+        /// Browser origin allowed to call the API (repeatable, or comma
+        /// separated). Default: same-origin only
+        #[arg(
+            long = "cors-origin",
+            env = "KUNGFU_CORS_ORIGINS",
+            value_delimiter = ','
+        )]
+        cors_origins: Vec<String>,
+
+        /// Rate limit: requests per second per client IP
+        #[arg(long, env = "KUNGFU_RATE_LIMIT")]
         rate_limit: Option<u32>,
 
-        /// Rate limit burst size (default: half of rate limit)
+        /// Rate limit burst size (default: same as --rate-limit)
         #[arg(long)]
         rate_limit_burst: Option<u32>,
 
+        /// Use X-Forwarded-For / X-Real-IP for rate limiting (only behind a
+        /// proxy you control)
+        #[arg(long, env = "KUNGFU_TRUST_PROXY")]
+        trust_proxy: bool,
+
         /// Enable Prometheus metrics at /metrics
-        #[arg(long)]
+        #[arg(long, env = "KUNGFU_METRICS")]
         metrics: bool,
 
-        /// Audit log file path (enables audit logging)
-        #[arg(long)]
+        /// Append audit entries as JSON lines to this file
+        #[arg(long, env = "KUNGFU_AUDIT_FILE")]
         audit_file: Option<PathBuf>,
 
-        /// Directory containing static files for web UI (serves at /ui)
+        /// Serve the web UI from this directory instead of the embedded copy
         #[arg(long)]
         static_dir: Option<PathBuf>,
     },
@@ -211,13 +239,18 @@ enum Commands {
         #[arg(long)]
         registry: Option<String>,
 
-        /// Scan skill for security issues before installing
-        #[arg(long)]
+        /// Scan and report before installing (the default unless
+        /// `[scan] enforce = "off"`)
+        #[arg(long, conflicts_with_all = ["scan_strict", "no_scan"])]
         scan: bool,
 
-        /// Abort installation if security scan finds critical issues
-        #[arg(long)]
+        /// Refuse to install if the scan finds critical issues
+        #[arg(long, conflicts_with = "no_scan")]
         scan_strict: bool,
+
+        /// Skip the security scan
+        #[arg(long)]
+        no_scan: bool,
     },
 
     /// Uninstall a skill
@@ -351,20 +384,6 @@ enum Commands {
         /// Dry run - show what would be published without actually publishing
         #[arg(long)]
         dry_run: bool,
-    },
-
-    /// Rate a skill (1-5 stars)
-    Rate {
-        /// Skill name
-        skill: String,
-
-        /// Star rating (1-5)
-        #[arg(short, long)]
-        stars: u8,
-
-        /// Optional comment/review
-        #[arg(short = 'm', long)]
-        comment: Option<String>,
     },
 
     /// Show detailed information about a skill
@@ -506,29 +525,6 @@ enum RegistryCommands {
         output: PathBuf,
     },
 
-    /// Sync skills from whitelisted repositories (for registry maintainers)
-    Sync {
-        /// Path to whitelist.toml configuration
-        #[arg(long)]
-        whitelist: PathBuf,
-
-        /// Output directory for skills
-        #[arg(long, default_value = "./skills")]
-        skills_dir: PathBuf,
-
-        /// Sync only a specific source
-        #[arg(long)]
-        source: Option<String>,
-
-        /// Mark all synced skills as unverified
-        #[arg(long)]
-        mark_unverified: bool,
-
-        /// Force re-sync even if unchanged
-        #[arg(long)]
-        force: bool,
-    },
-
     /// Mark a skill as verified or unverified (for registry maintainers)
     Verify {
         /// Skill name
@@ -592,29 +588,62 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // Initialize logging
-    init_logging(cli.verbose, cli.json_logs);
+    let json_logs = match cli.log_format.as_deref() {
+        Some(format) => format == "json",
+        None => cli.json_logs || !std::io::IsTerminal::is_terminal(&std::io::stderr()),
+    };
+    init_logging(cli.verbose, json_logs);
 
     // Load configuration
-    let config = match &cli.config {
-        Some(path) => Config::from_file(path)?,
-        None => Config::default(),
-    };
+    let (mut config, config_path) = Config::load(cli.config.as_deref())?;
+    if let Some(path) = &config_path {
+        tracing::debug!(path = %path.display(), "Loaded config");
+    }
+    config::init_data_dir(cli.data_dir.clone(), &config);
 
     match cli.command {
         Commands::Serve {
             skills_dir,
             host,
             port,
-            hot_reload,
+            no_hot_reload,
             tls_cert,
             tls_key,
             api_key,
+            insecure_no_auth,
+            cors_origins,
             rate_limit,
             rate_limit_burst,
+            trust_proxy,
             metrics,
             audit_file,
             static_dir,
         } => {
+            // CLI flags and env vars win over the config file.
+            let skills_dir =
+                skills_dir.unwrap_or_else(|| config::expand_tilde(&config.server.skills_dir));
+            let host = host.unwrap_or_else(|| config.server.host.clone());
+            let port = port.unwrap_or(config.server.port);
+            let hot_reload = !no_hot_reload;
+            let api_key = api_key
+                .or_else(|| config.server.api_key.clone())
+                .filter(|k| !k.is_empty());
+            let cors_origins = if cors_origins.is_empty() {
+                config.server.cors_origins.clone()
+            } else {
+                cors_origins
+            };
+            let rate_limit = rate_limit.or(config.server.rate_limit);
+            let metrics = metrics || config.server.metrics;
+            if let Some(path) = audit_file {
+                config.audit.sink = config::AuditSink::File;
+                config.audit.path = Some(path.to_string_lossy().into_owned());
+            }
+            let (tls_cert, tls_key) = (
+                tls_cert.or_else(|| config.server.tls_cert.as_deref().map(config::expand_tilde)),
+                tls_key.or_else(|| config.server.tls_key.as_deref().map(config::expand_tilde)),
+            );
+
             // Build TLS config if both cert and key are provided
             let tls = match (tls_cert, tls_key) {
                 (Some(cert), Some(key)) => {
@@ -658,7 +687,7 @@ async fn main() -> Result<()> {
             // Build rate limit config if specified
             let rate_limit_config = rate_limit.map(|rps| server::RateLimitConfig {
                 requests_per_second: rps,
-                burst_size: rate_limit_burst.unwrap_or(rps / 2).max(1),
+                burst_size: rate_limit_burst.unwrap_or(rps),
             });
 
             server::run(server::ServerConfig {
@@ -671,8 +700,10 @@ async fn main() -> Result<()> {
                 api_key,
                 rate_limit: rate_limit_config,
                 enable_metrics: metrics,
-                audit_file,
                 static_dir,
+                cors_origins,
+                insecure_no_auth,
+                trust_proxy,
             })
             .await?;
         }
@@ -785,11 +816,21 @@ async fn main() -> Result<()> {
         Commands::Install {
             skill,
             no_deps,
-            registry: _,
+            registry,
             scan,
             scan_strict,
+            no_scan,
         } => {
-            let pm = pkgmgr::PackageManager::from_config(&config)?;
+            let mut pm = pkgmgr::PackageManager::from_config(&config)?;
+            // Downloads are scanned in a staging directory before they are
+            // moved into place, so a blocked install leaves nothing behind.
+            if scan_strict {
+                pm.set_scan_enforce(config::ScanEnforce::Block);
+            } else if no_scan {
+                pm.set_scan_enforce(config::ScanEnforce::Off);
+            } else if scan && config.scan.enforce == config::ScanEnforce::Off {
+                pm.set_scan_enforce(config::ScanEnforce::Warn);
+            }
 
             // Parse skill reference: "registry:name@version" or "name@version"
             let skill_ref = pkgmgr::parse_skill_ref(&skill);
@@ -804,12 +845,9 @@ async fn main() -> Result<()> {
 
             // Create a skill ref with the parsed name (without version)
             let skill_ref = pkgmgr::SkillRef {
-                registry: skill_ref.registry,
+                registry: skill_ref.registry.or(registry),
                 name,
             };
-
-            // Track installed skills for scanning
-            let mut installed_skills: Vec<(String, String)> = Vec::new();
 
             if no_deps {
                 // Install without dependencies
@@ -826,7 +864,6 @@ async fn main() -> Result<()> {
                                 true,
                                 "Installed successfully",
                             );
-                            installed_skills.push((result.name, result.version));
                         }
                     }
                     Err(e) => {
@@ -863,8 +900,6 @@ async fn main() -> Result<()> {
                                     true,
                                     "Installed with dependencies",
                                 );
-                                installed_skills
-                                    .push((result.name.clone(), result.version.clone()));
                             }
                             println!();
                             println!("Successfully installed {} package(s)", installed.len());
@@ -883,58 +918,10 @@ async fn main() -> Result<()> {
                     }
                 }
             }
-
-            // Run security scan if requested
-            if (scan || scan_strict) && !installed_skills.is_empty() {
-                println!();
-                println!("Running security scan...");
-                println!();
-
-                let skills_dir = dirs::home_dir()
-                    .ok_or_else(|| Error::Internal("Could not find home directory".into()))?
-                    .join(".kungfu")
-                    .join("skills");
-
-                let mut has_critical = false;
-
-                for (skill_name, skill_version) in &installed_skills {
-                    let skill_path = skills_dir.join(skill_name).join(skill_version);
-
-                    if skill_path.exists() {
-                        match scan::scan_skill(&skill_path) {
-                            Ok(result) => {
-                                // Print scan result
-                                scan::print_scan_result(&result, false);
-
-                                if matches!(result.overall_status, scan::SecurityStatus::Critical) {
-                                    has_critical = true;
-                                }
-                            }
-                            Err(e) => {
-                                eprintln!("Warning: Failed to scan {}: {}", skill_name, e);
-                            }
-                        }
-                    }
-                }
-
-                // In strict mode, fail if critical issues found
-                if scan_strict && has_critical {
-                    eprintln!();
-                    eprintln!("ERROR: Security scan found critical issues.");
-                    eprintln!(
-                        "The skill has been installed but contains potential security risks."
-                    );
-                    eprintln!(
-                        "Use 'kungfu uninstall {}' to remove it.",
-                        installed_skills[0].0
-                    );
-                    std::process::exit(1);
-                }
-            }
         }
 
         Commands::Deps { skill, check } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
 
             if check {
                 // Check if dependencies are installed
@@ -983,7 +970,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Uninstall { skill } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
             match pm.uninstall(&skill) {
                 Ok(_) => {
                     audit::log_uninstall(&skill, true, "Uninstalled successfully");
@@ -998,7 +985,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Upgrade { skill } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
             match pm.upgrade(skill.as_deref()).await {
                 Ok(results) => {
                     if results.is_empty() {
@@ -1017,7 +1004,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Pin { skill } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
             match pm.pin(&skill) {
                 Ok(_) => println!("Pinned {} to current version", skill),
                 Err(e) => {
@@ -1028,7 +1015,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::Unpin { skill } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
             match pm.unpin(&skill) {
                 Ok(_) => println!("Unpinned {}", skill),
                 Err(e) => {
@@ -1039,7 +1026,7 @@ async fn main() -> Result<()> {
         }
 
         Commands::List { available } => {
-            let pm = pkgmgr::PackageManager::new()?;
+            let pm = pkgmgr::PackageManager::from_config(&config)?;
 
             if available {
                 // List all available from index
@@ -1126,14 +1113,6 @@ async fn main() -> Result<()> {
             publish_skill(&path, repo.as_deref(), pr, no_scan, no_validate, dry_run).await?;
         }
 
-        Commands::Rate {
-            skill,
-            stars,
-            comment,
-        } => {
-            rate_skill(&skill, stars, comment.as_deref(), &config)?;
-        }
-
         Commands::Show { skill, full } => {
             show_skill(&skill, full, &config).await?;
         }
@@ -1177,11 +1156,11 @@ async fn main() -> Result<()> {
 
         // ========== Registry Management Commands ==========
         Commands::Registry(cmd) => {
-            handle_registry_command(cmd, &config).await?;
+            handle_registry_command(cmd, &config, config_path.as_deref()).await?;
         }
 
         Commands::Auth(cmd) => {
-            handle_auth_command(cmd, &config)?;
+            handle_auth_command(cmd, &config, config_path.as_deref())?;
         }
     }
 
@@ -1189,7 +1168,79 @@ async fn main() -> Result<()> {
 }
 
 /// Handle registry subcommands
-async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Result<()> {
+/// Edit the config file as raw TOML so keys the user never set are not
+/// written out with their defaults. Returns the path that was written.
+fn edit_config_file(
+    loaded_from: Option<&Path>,
+    edit: impl FnOnce(&mut toml::Table) -> Result<()>,
+) -> Result<PathBuf> {
+    let path = loaded_from
+        .map(Path::to_path_buf)
+        .unwrap_or_else(config::default_config_path);
+    let mut table: toml::Table = if path.is_file() {
+        std::fs::read_to_string(&path)?
+            .parse()
+            .map_err(|e| Error::Config(format!("invalid config {}: {}", path.display(), e)))?
+    } else {
+        toml::Table::new()
+    };
+    edit(&mut table)?;
+    // Round-trip through Config so a bad edit can't leave an unloadable file.
+    let text = toml::to_string_pretty(&table)
+        .map_err(|e| Error::Config(format!("cannot serialise config: {}", e)))?;
+    toml::from_str::<Config>(&text)
+        .map_err(|e| Error::Config(format!("edit would produce an invalid config: {}", e)))?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The file may now hold tokens.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(path)
+}
+
+fn registry_array(table: &mut toml::Table) -> Result<&mut Vec<toml::Value>> {
+    table
+        .entry("registry")
+        .or_insert_with(|| toml::Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| {
+            Error::Config("`registry` in the config file must be an array of tables".into())
+        })
+}
+
+fn set_auth_value(table: &mut toml::Table, path: &[&str], value: Option<String>) -> Result<()> {
+    let mut current = table;
+    for key in &path[..path.len() - 1] {
+        current = current
+            .entry(key.to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| {
+                Error::Config(format!("`{}` in the config file must be a table", key))
+            })?;
+    }
+    let last = path[path.len() - 1];
+    match value {
+        Some(v) => {
+            current.insert(last.to_string(), toml::Value::String(v));
+        }
+        None => {
+            current.remove(last);
+        }
+    }
+    Ok(())
+}
+
+async fn handle_registry_command(
+    cmd: RegistryCommands,
+    config: &Config,
+    config_path: Option<&Path>,
+) -> Result<()> {
     match cmd {
         RegistryCommands::List => {
             let pm = pkgmgr::PackageManager::from_config(config)?;
@@ -1214,17 +1265,37 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
 
         RegistryCommands::Status => {
             let pm = pkgmgr::PackageManager::from_config(config)?;
-            let registries = pm.list_registries();
+            let registries = pm.registry_states();
+            if registries.iter().all(|(reg, _)| reg.url.is_empty()) {
+                println!("No registry configured.");
+                println!("Add one with `kungfu registry add --name <name> --url <url>`,");
+                println!("or set KUNGFU_REGISTRY for this shell.");
+                return Ok(());
+            }
 
-            println!("Registry Status");
-            println!("{}", "=".repeat(50));
-
-            for reg in registries {
-                println!("\n{}:", reg.name);
-                println!("  URL: {}", reg.url);
+            for (reg, index_path) in registries {
+                println!("{}:", reg.name);
+                println!("  URL:      {}", reg.url);
                 println!("  Priority: {}", reg.priority);
-                println!("  Enabled: {}", reg.enabled);
-                // TODO: Show last sync time and skill count
+                println!("  Enabled:  {}", reg.enabled);
+                match std::fs::metadata(index_path) {
+                    Ok(meta) => {
+                        let age = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .map(|d| format!("{} ago", format_duration(d)))
+                            .unwrap_or_else(|| "unknown".into());
+                        println!(
+                            "  Index:    {} ({} bytes, updated {})",
+                            index_path.display(),
+                            meta.len(),
+                            age
+                        );
+                    }
+                    Err(_) => println!("  Index:    not downloaded yet (run `kungfu update`)"),
+                }
+                println!();
             }
         }
 
@@ -1235,51 +1306,84 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             priority,
             auth,
         } => {
-            if let Some(repo) = github {
-                // Parse GitHub tap
-                let mut tap_config = pkgmgr::parse_github_tap(&repo, name.as_deref())?;
-                tap_config.priority = priority;
-
-                println!("Adding GitHub tap '{}'...", tap_config.name);
-                println!();
-                println!("To add this tap permanently, add to your config file:");
-                println!();
-                println!("[[registry]]");
-                println!("name = \"{}\"", tap_config.name);
-                println!("url = \"{}\"", tap_config.url);
-                println!("registry_type = \"github\"");
-                println!(
-                    "github_repo = \"{}\"",
-                    tap_config.github_repo.as_ref().unwrap_or(&repo)
-                );
-                println!("branch = \"{}\"", tap_config.branch);
-                println!("priority = {}", tap_config.priority);
-                println!("auth = \"github\"");
-                println!();
-                println!("After adding to config, run:");
-                println!("  kungfu update");
+            let auth_type = match auth.as_str() {
+                "none" => config::RegistryAuthType::None,
+                "github" => config::RegistryAuthType::Github,
+                "api-key" => config::RegistryAuthType::ApiKey,
+                other => {
+                    return Err(Error::Config(format!(
+                        "unknown auth type '{}' (expected none, github or api-key)",
+                        other
+                    )))
+                }
+            };
+            let mut entry = if let Some(repo) = github {
+                let mut tap = pkgmgr::parse_github_tap(&repo, name.as_deref())?;
+                tap.auth = config::RegistryAuthType::Github;
+                tap
             } else if let (Some(name), Some(url)) = (name, url) {
-                println!("Adding registry '{}' with URL: {}", name, url);
-                println!("Priority: {}, Auth: {}", priority, auth);
-                println!();
-                println!("To add this registry, add the following to your config file:");
-                println!();
-                println!("[[registry]]");
-                println!("name = \"{}\"", name);
-                println!("url = \"{}\"", url);
-                println!("priority = {}", priority);
-                println!("auth = \"{}\"", auth);
+                config::RegistryConfig {
+                    name,
+                    url,
+                    enabled: true,
+                    ..config::RegistryConfig::default()
+                }
             } else {
-                eprintln!("Error: Specify --github OR both --name and --url");
-                std::process::exit(1);
+                return Err(Error::Config(
+                    "specify --github <owner/repo>, or both --name and --url".into(),
+                ));
+            };
+            entry.priority = priority;
+            if auth != "none" {
+                entry.auth = auth_type;
             }
+            if entry.auth == config::RegistryAuthType::ApiKey && entry.auth_key_name.is_none() {
+                entry.auth_key_name = Some(entry.name.clone());
+            }
+
+            let value = toml::Value::try_from(&entry)
+                .map_err(|e| Error::Config(format!("cannot serialise registry: {}", e)))?;
+            let name = entry.name.clone();
+            let path = edit_config_file(config_path, |table| {
+                let registries = registry_array(table)?;
+                if registries
+                    .iter()
+                    .any(|r| r.get("name").and_then(|n| n.as_str()) == Some(name.as_str()))
+                {
+                    return Err(Error::Config(format!(
+                        "a registry named '{}' already exists; remove it first",
+                        name
+                    )));
+                }
+                registries.push(value);
+                Ok(())
+            })?;
+            println!("Added registry '{}' to {}", entry.name, path.display());
+            if entry.auth == config::RegistryAuthType::ApiKey {
+                println!(
+                    "Set its key with `kungfu auth api-key {} --key <key>` or KUNGFU_AUTH_{}",
+                    entry.name,
+                    entry.name.to_uppercase().replace('-', "_")
+                );
+            }
+            println!("Run `kungfu update` to download its index.");
         }
 
         RegistryCommands::Remove { name } => {
-            println!(
-                "To remove registry '{}', remove its [[registry]] section from your config file.",
-                name
-            );
+            let path = edit_config_file(config_path, |table| {
+                let registries = registry_array(table)?;
+                let before = registries.len();
+                registries
+                    .retain(|r| r.get("name").and_then(|n| n.as_str()) != Some(name.as_str()));
+                if registries.len() == before {
+                    return Err(Error::Config(format!(
+                        "no registry named '{}' in the config file",
+                        name
+                    )));
+                }
+                Ok(())
+            })?;
+            println!("Removed registry '{}' from {}", name, path.display());
         }
 
         RegistryCommands::BuildIndex {
@@ -1296,32 +1400,6 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             // Build the index
             build_registry_index(&skills_dir, &output).await?;
             println!("Index written to: {}", output.display());
-        }
-
-        RegistryCommands::Sync {
-            whitelist,
-            skills_dir,
-            source,
-            mark_unverified,
-            force,
-        } => {
-            println!("Syncing skills from whitelist: {}", whitelist.display());
-            println!("Output directory: {}", skills_dir.display());
-
-            if let Some(src) = source {
-                println!("Filtering to source: {}", src);
-            }
-            if mark_unverified {
-                println!("Marking all synced skills as unverified");
-            }
-            if force {
-                println!("Force re-sync enabled");
-            }
-
-            // TODO: Implement whitelist sync
-            println!();
-            println!("Note: Whitelist sync is not yet implemented.");
-            println!("This feature will be available in a future release.");
         }
 
         RegistryCommands::Verify {
@@ -1371,18 +1449,26 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
 }
 
 /// Handle auth subcommands
-fn handle_auth_command(cmd: AuthCommands, config: &Config) -> Result<()> {
+fn handle_auth_command(
+    cmd: AuthCommands,
+    config: &Config,
+    config_path: Option<&Path>,
+) -> Result<()> {
     match cmd {
         AuthCommands::Github { token, remove } => {
             if remove {
-                println!("To remove GitHub token, remove 'github_token' from [auth] section in your config.");
+                let path = edit_config_file(config_path, |t| {
+                    set_auth_value(t, &["auth", "github_token"], None)
+                })?;
+                println!("Removed GitHub token from {}", path.display());
+                audit::log_auth_change("github token removed");
             } else if let Some(t) = token {
-                println!("To set GitHub token, add to your config file:");
-                println!();
-                println!("[auth]");
-                println!("github_token = \"{}\"", t);
-                println!();
-                println!("Or set the GITHUB_TOKEN environment variable.");
+                let path = edit_config_file(config_path, |table| {
+                    set_auth_value(table, &["auth", "github_token"], Some(t))
+                })?;
+                println!("Saved GitHub token to {} (mode 600)", path.display());
+                println!("GITHUB_TOKEN in the environment is used when this is unset.");
+                audit::log_auth_change("github token set");
             } else {
                 // Check current status
                 let has_config_token = config
@@ -1409,15 +1495,17 @@ fn handle_auth_command(cmd: AuthCommands, config: &Config) -> Result<()> {
 
         AuthCommands::ApiKey { name, key, remove } => {
             if remove {
-                println!(
-                    "To remove API key '{}', remove it from [auth.api_keys] section in your config.",
-                    name
-                );
+                let path = edit_config_file(config_path, |t| {
+                    set_auth_value(t, &["auth", "api_keys", &name], None)
+                })?;
+                println!("Removed API key '{}' from {}", name, path.display());
+                audit::log_auth_change(&format!("api key '{}' removed", name));
             } else if let Some(k) = key {
-                println!("To set API key '{}', add to your config file:", name);
-                println!();
-                println!("[auth.api_keys]");
-                println!("{} = \"{}\"", name, k);
+                let path = edit_config_file(config_path, |t| {
+                    set_auth_value(t, &["auth", "api_keys", &name], Some(k))
+                })?;
+                println!("Saved API key '{}' to {} (mode 600)", name, path.display());
+                audit::log_auth_change(&format!("api key '{}' set", name));
             } else {
                 // Check current status
                 let env_name = format!("KUNGFU_AUTH_{}", name.to_uppercase().replace('-', "_"));
@@ -2172,68 +2260,8 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Rate a skill (stores rating locally)
-fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, _config: &Config) -> Result<()> {
-    use rusqlite::Connection;
-
-    // Validate star rating
-    if !(1..=5).contains(&stars) {
-        return Err(Error::Config("Star rating must be between 1 and 5".into()));
-    }
-
-    // Get ratings database path
-    let home =
-        dirs::home_dir().ok_or_else(|| Error::Internal("Could not find home directory".into()))?;
-    let ratings_db_path = home.join(".kungfu").join("ratings.db");
-
-    // Ensure directory exists
-    std::fs::create_dir_all(ratings_db_path.parent().unwrap())?;
-
-    // Open or create database
-    let conn = Connection::open(&ratings_db_path)
-        .map_err(|e| Error::Internal(format!("Failed to open ratings database: {}", e)))?;
-
-    // Create ratings table if not exists
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS ratings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            skill_name TEXT NOT NULL,
-            stars INTEGER NOT NULL,
-            comment TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(skill_name)
-        )",
-        [],
-    )
-    .map_err(|e| Error::Internal(format!("Failed to create ratings table: {}", e)))?;
-
-    // Insert or update rating
-    conn.execute(
-        "INSERT INTO ratings (skill_name, stars, comment) VALUES (?1, ?2, ?3)
-         ON CONFLICT(skill_name) DO UPDATE SET stars = ?2, comment = ?3, created_at = CURRENT_TIMESTAMP",
-        (skill_name, stars, comment),
-    ).map_err(|e| Error::Internal(format!("Failed to save rating: {}", e)))?;
-
-    // Display star rating
-    let stars_display: String = (0..5).map(|i| if i < stars { "★" } else { "☆" }).collect();
-
-    println!("Rated '{}': {}", skill_name, stars_display);
-
-    if let Some(c) = comment {
-        println!("Comment: {}", c);
-    }
-
-    println!();
-    println!("Your rating has been saved locally.");
-    println!("To submit ratings to the public registry, run: kungfu sync-ratings");
-
-    Ok(())
-}
-
 /// Show detailed information about a skill
 async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Result<()> {
-    use rusqlite::Connection;
-
     let pm = pkgmgr::PackageManager::from_config(config)?;
 
     // Look up skill in registries
@@ -2255,46 +2283,12 @@ async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Resul
                 println!("Registry: {}", registry);
             }
 
-            // Show local rating if exists
-            let home = dirs::home_dir();
-            if let Some(ref home_path) = home {
-                let ratings_db_path = home_path.join(".kungfu").join("ratings.db");
-                if ratings_db_path.exists() {
-                    if let Ok(conn) = Connection::open(&ratings_db_path) {
-                        let rating_result: std::result::Result<
-                            (i64, Option<String>),
-                            rusqlite::Error,
-                        > = conn.query_row(
-                            "SELECT stars, comment FROM ratings WHERE skill_name = ?1",
-                            [skill_name],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        );
-
-                        if let Ok((stars, comment)) = rating_result {
-                            let stars_display: String = (0..5)
-                                .map(|i| if i < stars as u8 { "★" } else { "☆" })
-                                .collect();
-                            println!();
-                            println!("Your Rating: {}", stars_display);
-                            if let Some(c) = comment {
-                                println!("Your Comment: {}", c);
-                            }
-                        }
-                    }
-                }
-            }
-
             // Check if installed locally
             if let Ok(Some(installed)) = pm.get_installed(skill_name) {
-                let install_path = home
-                    .as_ref()
-                    .map(|h| {
-                        h.join(".kungfu")
-                            .join("skills")
-                            .join(&installed.name)
-                            .join(&installed.version)
-                    })
-                    .unwrap_or_default();
+                let install_path = pm
+                    .skills_dir()
+                    .join(&installed.name)
+                    .join(&installed.version);
 
                 println!();
                 println!("Installed: Yes (v{})", installed.version);
@@ -2320,14 +2314,10 @@ async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Resul
         None => {
             // Check if it's installed locally but not in registry
             if let Ok(Some(installed)) = pm.get_installed(skill_name) {
-                let install_path = dirs::home_dir()
-                    .map(|h| {
-                        h.join(".kungfu")
-                            .join("skills")
-                            .join(&installed.name)
-                            .join(&installed.version)
-                    })
-                    .unwrap_or_default();
+                let install_path = pm
+                    .skills_dir()
+                    .join(&installed.name)
+                    .join(&installed.version);
 
                 println!("Skill: {} (local only)", skill_name);
                 println!("Version: {}", installed.version);
@@ -3715,9 +3705,9 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
     }
 
     // Check 3: Home directory config
-    print!("Checking config directory... ");
-    let config_dir = if let Some(home) = dirs::home_dir() {
-        let config_dir = home.join(".kungfu");
+    print!("Checking data directory... ");
+    let config_dir = {
+        let config_dir = config::data_dir();
         if config_dir.exists() {
             println!("OK ({})", config_dir.display());
         } else {
@@ -3729,15 +3719,12 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
                 }
             } else {
                 warnings.push(format!(
-                    "Config directory {} does not exist",
+                    "Data directory {} does not exist",
                     config_dir.display()
                 ));
             }
         }
         Some(config_dir)
-    } else {
-        println!("SKIP (no home directory)");
-        None
     };
 
     // Check 4: Index database

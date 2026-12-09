@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Main configuration structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,6 +23,12 @@ pub struct Config {
     /// Agent directory configurations for skill discovery
     #[serde(default = "AgentConfig::defaults")]
     pub agents: Vec<AgentConfig>,
+    /// Security-scan enforcement
+    #[serde(default)]
+    pub scan: ScanConfig,
+    /// Audit log sink
+    #[serde(default)]
+    pub audit: AuditConfig,
 }
 
 impl Default for Config {
@@ -33,17 +40,157 @@ impl Default for Config {
             registry: vec![RegistryConfig::default()],
             auth: AuthConfig::default(),
             agents: AgentConfig::defaults(),
+            scan: ScanConfig::default(),
+            audit: AuditConfig::default(),
         }
     }
+}
+
+/// Places a config file is looked for when `--config`/`KUNGFU_CONFIG` is not
+/// given, in order. The first one that exists wins.
+pub fn config_search_paths() -> Vec<PathBuf> {
+    let mut paths = vec![PathBuf::from("kungfu.toml")];
+    if let Some(dir) = dirs::config_dir() {
+        paths.push(dir.join("kungfu").join("config.toml"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        paths.push(home.join(".kungfu").join("config.toml"));
+    }
+    paths
+}
+
+/// Where `kungfu registry add` / `kungfu auth api-key` write when no config
+/// file exists yet.
+pub fn default_config_path() -> PathBuf {
+    dirs::config_dir()
+        .map(|d| d.join("kungfu").join("config.toml"))
+        .unwrap_or_else(|| PathBuf::from("kungfu.toml"))
 }
 
 impl Config {
     /// Load configuration from a TOML file
     pub fn from_file(path: &Path) -> Result<Self> {
-        let content = std::fs::read_to_string(path)?;
-        let config: Config = toml::from_str(&content)?;
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| Error::Config(format!("cannot read config {}: {}", path.display(), e)))?;
+        let config: Config = toml::from_str(&content)
+            .map_err(|e| Error::Config(format!("invalid config {}: {}", path.display(), e)))?;
         Ok(config)
     }
+
+    /// Resolve and load the config file, then apply environment overrides.
+    ///
+    /// An explicit path (from `--config` or `KUNGFU_CONFIG`) must exist; the
+    /// search paths are optional. Returns the path that was loaded, if any.
+    pub fn load(explicit: Option<&Path>) -> Result<(Self, Option<PathBuf>)> {
+        let (mut config, source) = match explicit {
+            Some(path) => (Self::from_file(path)?, Some(path.to_path_buf())),
+            None => match config_search_paths().into_iter().find(|p| p.is_file()) {
+                Some(path) => (Self::from_file(&path)?, Some(path)),
+                None => (Self::default(), None),
+            },
+        };
+        config.apply_env()?;
+        Ok((config, source))
+    }
+
+    /// Environment overrides for settings that have no CLI flag on every
+    /// command. Serve flags read their own env vars through clap.
+    fn apply_env(&mut self) -> Result<()> {
+        if let Ok(value) = std::env::var("KUNGFU_SCAN_ENFORCE") {
+            self.scan.enforce = value.parse()?;
+        }
+        if let Ok(path) = std::env::var("KUNGFU_AUDIT_FILE") {
+            if !path.is_empty() {
+                self.audit.sink = AuditSink::File;
+                self.audit.path = Some(path);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Expand a leading `~` to the home directory.
+pub fn expand_tilde(path: &str) -> PathBuf {
+    if path == "~" {
+        return dirs::home_dir().unwrap_or_else(|| PathBuf::from(path));
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Fix the data directory for this process: `--data-dir`/`KUNGFU_DATA_DIR`,
+/// then `[server] data_dir`, then `~/.kungfu`.
+pub fn init_data_dir(cli: Option<PathBuf>, config: &Config) -> PathBuf {
+    let dir = cli
+        .or_else(|| config.server.data_dir.as_deref().map(expand_tilde))
+        .unwrap_or_else(|| expand_tilde("~/.kungfu"));
+    DATA_DIR.get_or_init(|| dir).clone()
+}
+
+/// Directory holding kungfu's state (installed skills, indexes, scan/version
+/// databases). Falls back to `~/.kungfu` if `init_data_dir` was never called.
+pub fn data_dir() -> PathBuf {
+    DATA_DIR.get_or_init(|| expand_tilde("~/.kungfu")).clone()
+}
+
+/// What to do when a security scan finds a Critical issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanEnforce {
+    /// Don't scan automatically
+    Off,
+    /// Scan and report, but allow
+    #[default]
+    Warn,
+    /// Refuse skills with Critical findings
+    Block,
+}
+
+impl std::str::FromStr for ScanEnforce {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Ok(Self::Off),
+            "warn" => Ok(Self::Warn),
+            "block" => Ok(Self::Block),
+            other => Err(Error::Config(format!(
+                "invalid scan enforce mode '{}' (expected off, warn or block)",
+                other
+            ))),
+        }
+    }
+}
+
+/// `[scan]` section
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ScanConfig {
+    pub enforce: ScanEnforce,
+}
+
+/// Where audit entries go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditSink {
+    /// In-memory ring buffer only (visible via the API and web UI)
+    #[default]
+    Memory,
+    /// Also append JSON lines to `path`
+    File,
+}
+
+/// `[audit]` section
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AuditConfig {
+    pub sink: AuditSink,
+    pub path: Option<String>,
 }
 
 /// Server configuration
@@ -60,6 +207,18 @@ pub struct ServerConfig {
     pub tls_cert: Option<String>,
     /// TLS key path (for remote mode)
     pub tls_key: Option<String>,
+    /// Directory containing skills
+    pub skills_dir: String,
+    /// State directory (defaults to ~/.kungfu)
+    pub data_dir: Option<String>,
+    /// API key required in the X-API-Key header (prefer KUNGFU_API_KEY)
+    pub api_key: Option<String>,
+    /// Browser origins allowed to call the API (same-origin only when empty)
+    pub cors_origins: Vec<String>,
+    /// Expose Prometheus metrics at /metrics
+    pub metrics: bool,
+    /// Requests per second per client IP (unset = no limit)
+    pub rate_limit: Option<u32>,
 }
 
 impl Default for ServerConfig {
@@ -70,6 +229,12 @@ impl Default for ServerConfig {
             mode: "local".to_string(),
             tls_cert: None,
             tls_key: None,
+            skills_dir: "./skills".to_string(),
+            data_dir: None,
+            api_key: None,
+            cors_origins: Vec::new(),
+            metrics: false,
+            rate_limit: None,
         }
     }
 }
@@ -90,6 +255,9 @@ pub struct RuntimeConfig {
     pub network_access: String,
     /// Maximum compiled module cache size
     pub cache_size: usize,
+    /// Let WASM skills with a network capability reach private, loopback and
+    /// link-local addresses (off by default: blocks SSRF to metadata endpoints)
+    pub allow_private_network: bool,
 }
 
 impl Default for RuntimeConfig {
@@ -101,6 +269,7 @@ impl Default for RuntimeConfig {
             timeout_ms: 30_000,
             network_access: "none".to_string(),
             cache_size: 100,
+            allow_private_network: false,
         }
     }
 }
@@ -184,11 +353,11 @@ pub enum RegistryAuthType {
 #[serde(rename_all = "lowercase")]
 pub enum RegistryType {
     /// Standard registry with pre-built index.db
+    #[default]
     Standard,
     /// GitHub-based tap (auto-discovers skills from repo)
     Github,
     /// skills.sh registry (https://skills.sh)
-    #[default]
     #[serde(rename = "skills.sh")]
     SkillsSh,
 }
@@ -397,7 +566,7 @@ impl AgentConfig {
         } else if path.starts_with("~") {
             dirs::home_dir()
         } else {
-            Some(std::path::PathBuf::from(path))
+            Some(PathBuf::from(path))
         }
     }
 }

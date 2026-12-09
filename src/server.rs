@@ -17,8 +17,9 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::signal;
 use tower_governor::governor::GovernorConfigBuilder;
+use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tower_governor::GovernorLayer;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
@@ -82,10 +83,14 @@ pub struct ServerConfig {
     pub rate_limit: Option<RateLimitConfig>,
     /// Enable Prometheus metrics endpoint
     pub enable_metrics: bool,
-    /// Optional audit log file path
-    pub audit_file: Option<PathBuf>,
     /// Optional directory for static files (Vue frontend)
     pub static_dir: Option<PathBuf>,
+    /// Browser origins allowed to call the API; empty = same-origin only
+    pub cors_origins: Vec<String>,
+    /// Allow a non-loopback bind without an API key
+    pub insecure_no_auth: bool,
+    /// Rate-limit by X-Forwarded-For / X-Real-IP instead of the peer address
+    pub trust_proxy: bool,
 }
 
 /// Shared application state
@@ -109,6 +114,44 @@ struct AppState {
     scan_store: Option<ScanStore>,
 }
 
+/// Compare API keys without leaking where they differ: both sides are hashed
+/// to a fixed length first, then compared with a branch-free fold.
+fn keys_match(provided: &str, expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let a = Sha256::digest(provided.as_bytes());
+    let b = Sha256::digest(expected.as_bytes());
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
+/// Build the CORS layer. With no origins configured there is no CORS layer at
+/// all, so browsers enforce same-origin and only the bundled UI (served from
+/// this server) can call the API.
+fn cors_layer(origins: &[String]) -> Result<Option<CorsLayer>> {
+    use axum::http::{header, HeaderName, HeaderValue, Method};
+
+    if origins.is_empty() {
+        return Ok(None);
+    }
+    let layer = CorsLayer::new()
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+        .allow_headers([header::CONTENT_TYPE, HeaderName::from_static("x-api-key")]);
+    if origins.iter().any(|o| o == "*") {
+        warn!("CORS allows any origin; any web page can call this API from a browser");
+        return Ok(Some(layer.allow_origin(Any)));
+    }
+    let values = origins
+        .iter()
+        .map(|o| {
+            HeaderValue::from_str(o.trim_end_matches('/'))
+                .map_err(|_| Error::Config(format!("invalid CORS origin: {}", o)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(layer.allow_origin(AllowOrigin::list(values))))
+}
+
 /// API key authentication middleware
 async fn api_key_auth(
     State(state): State<Arc<AppState>>,
@@ -128,7 +171,7 @@ async fn api_key_auth(
         .and_then(|v| v.to_str().ok());
 
     match provided_key {
-        Some(key) if key == required_key => {
+        Some(key) if keys_match(key, required_key) => {
             // Valid API key
             next.run(request).await
         }
@@ -186,12 +229,6 @@ pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router>
         .route("/health", get(health_check))
         .route("/v1/capabilities", get(capabilities))
         .route("/", get(root))
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
         .with_state(state);
 
     Ok(app)
@@ -199,6 +236,25 @@ pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router>
 
 /// Run the HTTP server
 pub async fn run(server_config: ServerConfig) -> Result<()> {
+    let addr: SocketAddr = format!("{}:{}", server_config.host, server_config.port)
+        .parse()
+        .map_err(|e| Error::Config(format!("Invalid address: {}", e)))?;
+
+    // An unauthenticated kungfu on a reachable interface lets anyone create
+    // and run scripts on this host, so it has to be asked for explicitly.
+    if server_config.api_key.is_none() && !addr.ip().is_loopback() {
+        if server_config.insecure_no_auth {
+            warn!(address = %addr, "Serving WITHOUT authentication on a non-loopback address (--insecure-no-auth)");
+        } else {
+            return Err(Error::Config(format!(
+                "refusing to listen on {} without an API key. Set KUNGFU_API_KEY (or --api-key), \
+                 or pass --insecure-no-auth if a proxy in front of kungfu already authenticates requests",
+                addr
+            )));
+        }
+    }
+    let cors = cors_layer(&server_config.cors_origins)?;
+
     // Initialize skill registry
     let registry = if server_config.hot_reload {
         SkillRegistry::with_hot_reload(server_config.skills_dir)?
@@ -209,77 +265,55 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     // Initialize WASM runtime
     let runtime = WasmRuntime::new(server_config.config.runtime.cache_size)?;
 
-    // Log if auth is enabled
-    let auth_enabled = server_config.api_key.is_some();
-    if auth_enabled {
+    if server_config.api_key.is_some() {
         info!("API key authentication enabled");
     }
 
-    // Log if rate limiting is enabled
-    let rate_limit_enabled = server_config.rate_limit.is_some();
-    if rate_limit_enabled {
-        let rl = server_config.rate_limit.as_ref().unwrap();
-        info!(
-            requests_per_second = rl.requests_per_second,
-            burst_size = rl.burst_size,
-            "Rate limiting enabled"
-        );
-    }
-
-    // Initialize audit logger if configured
-    let audit = if server_config.audit_file.is_some() {
-        let logger = AuditLogger::new(10000); // Keep last 10000 entries
-        info!("Audit logging enabled");
+    // Audit: always keep a bounded in-memory log (served at /v1/audit/recent),
+    // and also append JSON lines to a file when `[audit] sink = "file"`.
+    let audit = {
+        let logger = AuditLogger::new(10_000);
+        let logger = match (
+            &server_config.config.audit.sink,
+            &server_config.config.audit.path,
+        ) {
+            (crate::config::AuditSink::File, Some(path)) => {
+                let path = crate::config::expand_tilde(path);
+                info!(path = %path.display(), "Audit log file enabled");
+                logger.with_file(&path)?
+            }
+            (crate::config::AuditSink::File, None) => {
+                return Err(Error::Config(
+                    "[audit] sink = \"file\" needs a path (or set KUNGFU_AUDIT_FILE)".into(),
+                ))
+            }
+            _ => logger,
+        };
         Some(Arc::new(logger))
-    } else {
-        None
     };
 
-    // Initialize version manager
-    let versions = {
-        let home = dirs::home_dir();
-        match home {
-            Some(home) => {
-                let config_dir = home.join(".kungfu");
-                match VersionManager::new(&config_dir) {
-                    Ok(vm) => {
-                        info!("Version management enabled");
-                        Some(vm)
-                    }
-                    Err(e) => {
-                        warn!("Failed to initialize version manager: {}", e);
-                        None
-                    }
-                }
-            }
-            None => {
-                warn!("Could not determine home directory for version management");
-                None
-            }
+    let data_dir = crate::config::data_dir();
+    info!(path = %data_dir.display(), "Data directory");
+
+    let versions = match VersionManager::new(&data_dir) {
+        Ok(vm) => Some(vm),
+        Err(e) => {
+            warn!("Version management disabled: {}", e);
+            None
         }
     };
-
-    // Initialize container manager
-    let containers = {
-        let home = dirs::home_dir();
-        match home {
-            Some(home) => {
-                let config_dir = home.join(".kungfu");
-                match ContainerManager::new(&config_dir) {
-                    Ok(cm) => {
-                        info!("Container management enabled");
-                        Some(cm)
-                    }
-                    Err(e) => {
-                        warn!("Failed to initialize container manager: {}", e);
-                        None
-                    }
-                }
-            }
-            None => {
-                warn!("Could not determine home directory for container management");
-                None
-            }
+    let containers = match ContainerManager::new(&data_dir) {
+        Ok(cm) => Some(cm),
+        Err(e) => {
+            warn!("Container management disabled: {}", e);
+            None
+        }
+    };
+    let scan_store = match ScanStore::new(&data_dir) {
+        Ok(ss) => Some(ss),
+        Err(e) => {
+            warn!("Security scan history disabled: {}", e);
+            None
         }
     };
 
@@ -295,25 +329,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         containers,
         agents: parking_lot::RwLock::new(AgentManager::new(config_clone.agents.clone())),
         pkgmgr: parking_lot::RwLock::new(PackageManager::from_config(&config_clone).ok()),
-        scan_store: {
-            let home = dirs::home_dir();
-            match home {
-                Some(home) => {
-                    let config_dir = home.join(".kungfu");
-                    match ScanStore::new(&config_dir) {
-                        Ok(ss) => {
-                            info!("Security scan store enabled");
-                            Some(ss)
-                        }
-                        Err(e) => {
-                            warn!("Failed to initialize scan store: {}", e);
-                            None
-                        }
-                    }
-                }
-                None => None,
-            }
-        },
+        scan_store,
     });
 
     // Build protected API routes (require auth if API key is set)
@@ -380,25 +396,45 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/dashboard/stats", get(get_dashboard_stats))
         .route_layer(middleware::from_fn_with_state(state.clone(), api_key_auth));
 
-    // Apply rate limiting if configured
-    if let Some(rl_config) = server_config.rate_limit {
-        let governor_conf = GovernorConfigBuilder::default()
-            .per_second(rl_config.requests_per_second as u64)
-            .burst_size(rl_config.burst_size)
-            .finish()
-            .expect("Failed to create rate limiter config");
-
-        api_routes = api_routes.layer(GovernorLayer {
-            config: Arc::new(governor_conf),
-        });
+    // Apply rate limiting if configured: `requests_per_second` sustained per
+    // client IP, with bursts up to `burst_size`.
+    if let Some(rl) = server_config.rate_limit {
+        if rl.requests_per_second == 0 || rl.burst_size == 0 {
+            return Err(Error::Config("--rate-limit must be at least 1".into()));
+        }
+        let period_ms = (1000 / rl.requests_per_second as u64).max(1);
+        info!(
+            requests_per_second = rl.requests_per_second,
+            burst_size = rl.burst_size,
+            "Rate limiting enabled"
+        );
+        if server_config.trust_proxy {
+            let conf = GovernorConfigBuilder::default()
+                .per_millisecond(period_ms)
+                .burst_size(rl.burst_size)
+                .key_extractor(SmartIpKeyExtractor)
+                .finish()
+                .ok_or_else(|| Error::Config("invalid rate limit settings".into()))?;
+            api_routes = api_routes.layer(GovernorLayer {
+                config: Arc::new(conf),
+            });
+        } else {
+            let conf = GovernorConfigBuilder::default()
+                .per_millisecond(period_ms)
+                .burst_size(rl.burst_size)
+                .finish()
+                .ok_or_else(|| Error::Config("invalid rate limit settings".into()))?;
+            api_routes = api_routes.layer(GovernorLayer {
+                config: Arc::new(conf),
+            });
+        }
     }
 
     // Initialize Prometheus exporter if metrics enabled
     if server_config.enable_metrics {
-        let builder = metrics_exporter_prometheus::PrometheusBuilder::new();
-        let handle = builder
+        let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
             .install_recorder()
-            .expect("Failed to install Prometheus recorder");
+            .map_err(|e| Error::Config(format!("cannot start metrics exporter: {}", e)))?;
         METRICS_HANDLE.set(handle).ok();
         info!("Prometheus metrics enabled at /metrics");
     }
@@ -460,20 +496,14 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     }
 
     // Add middleware
-    let app = app
-        .layer(TraceLayer::new_for_http())
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
-        .with_state(state);
-
-    // Bind and serve
-    let addr: SocketAddr = format!("{}:{}", server_config.host, server_config.port)
-        .parse()
-        .map_err(|e| Error::Config(format!("Invalid address: {}", e)))?;
+    let mut app = app
+        .layer(middleware::from_fn(track_metrics))
+        .layer(TraceLayer::new_for_http());
+    if let Some(cors) = cors {
+        app = app.layer(cors);
+    }
+    let app = app.with_state(state);
+    let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
 
     // Check if TLS is configured
     if let Some(tls_config) = server_config.tls {
@@ -500,7 +530,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
 
         axum_server::bind_rustls(addr, rustls_config)
             .handle(handle)
-            .serve(app.into_make_service())
+            .serve(make_service)
             .await
             .map_err(|e| Error::Internal(format!("Server error: {}", e)))?;
     } else {
@@ -511,7 +541,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
 
         info!(address = %addr, "Server listening (HTTP)");
 
-        axum::serve(listener, app)
+        axum::serve(listener, make_service)
             .with_graceful_shutdown(shutdown_signal())
             .await
             .map_err(|e| Error::Internal(format!("Server error: {}", e)))?;
@@ -520,6 +550,24 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Record request count and latency per route (a no-op unless `--metrics`
+/// installed a recorder).
+async fn track_metrics(request: Request, next: Next) -> Response {
+    let path = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let method = request.method().to_string();
+    let start = std::time::Instant::now();
+    let response = next.run(request).await;
+    let status = response.status().as_u16().to_string();
+    metrics::counter!("kungfu_http_requests_total", "method" => method.clone(), "path" => path.clone(), "status" => status).increment(1);
+    metrics::histogram!("kungfu_http_request_duration_seconds", "method" => method, "path" => path)
+        .record(start.elapsed().as_secs_f64());
+    response
 }
 
 /// Wait for a shutdown signal (SIGTERM or SIGINT)
@@ -2559,7 +2607,6 @@ struct ScanErrorEntry {
 #[derive(Deserialize)]
 struct AuditQuery {
     #[serde(default = "default_audit_limit")]
-    #[allow(dead_code)] // part of the API contract; read once audit-read is wired
     limit: usize,
 }
 
@@ -2569,13 +2616,15 @@ fn default_audit_limit() -> usize {
 
 /// Get recent audit entries
 async fn get_recent_audit(
-    State(_state): State<Arc<AppState>>,
-    Query(_query): Query<AuditQuery>,
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<AuditQuery>,
 ) -> Json<AuditResponse> {
-    // Placeholder: the audit logger does not yet expose stored entries, so we
-    // always return an empty list. Wired up as part of the audit-read task.
-    let entries: Vec<ServerAuditEntry> = Vec::new();
-
+    let mut entries = state
+        .audit
+        .as_ref()
+        .map(|a| a.recent(query.limit.min(1000)))
+        .unwrap_or_default();
+    entries.reverse(); // newest first
     Json(AuditResponse { entries })
 }
 

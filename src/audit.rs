@@ -24,7 +24,6 @@ pub enum AuditEventType {
     Scan,
     DeepScan,
     Publish,
-    Rate,
     AuthChange,
 }
 
@@ -36,7 +35,6 @@ impl std::fmt::Display for AuditEventType {
             AuditEventType::Scan => write!(f, "scan"),
             AuditEventType::DeepScan => write!(f, "deep_scan"),
             AuditEventType::Publish => write!(f, "publish"),
-            AuditEventType::Rate => write!(f, "rate"),
             AuditEventType::AuthChange => write!(f, "auth_change"),
         }
     }
@@ -67,9 +65,7 @@ pub struct AuditLog {
 impl AuditLog {
     /// Create a new audit log
     pub fn new() -> Result<Self> {
-        let home = dirs::home_dir()
-            .ok_or_else(|| Error::Internal("Could not find home directory".into()))?;
-        let db_path = home.join(".kungfu").join("audit.db");
+        let db_path = crate::config::data_dir().join("audit.db");
 
         // Ensure directory exists
         if let Some(parent) = db_path.parent() {
@@ -250,6 +246,13 @@ pub fn log_scan(skill_name: &str, deep: bool, success: bool, details: &str) {
     }
 }
 
+/// Helper function to log a credential change
+pub fn log_auth_change(details: &str) {
+    if let Ok(log) = AuditLog::new() {
+        let _ = log.log(AuditEventType::AuthChange, None, None, None, true, details);
+    }
+}
+
 /// Helper function to log a publish event
 pub fn log_publish(skill_name: &str, registry: Option<&str>, success: bool, details: &str) {
     if let Ok(log) = AuditLog::new() {
@@ -276,6 +279,11 @@ pub enum AuditEvent {
     SkillNotFound,
     PolicyDenied,
     ResourceLimitExceeded,
+    ScriptExecuted,
+    SkillCreated,
+    SkillUpdated,
+    SkillDeleted,
+    ScanBlocked,
 }
 
 impl std::fmt::Display for AuditEvent {
@@ -286,6 +294,11 @@ impl std::fmt::Display for AuditEvent {
             AuditEvent::SkillNotFound => write!(f, "skill_not_found"),
             AuditEvent::PolicyDenied => write!(f, "policy_denied"),
             AuditEvent::ResourceLimitExceeded => write!(f, "resource_limit_exceeded"),
+            AuditEvent::ScriptExecuted => write!(f, "script_executed"),
+            AuditEvent::SkillCreated => write!(f, "skill_created"),
+            AuditEvent::SkillUpdated => write!(f, "skill_updated"),
+            AuditEvent::SkillDeleted => write!(f, "skill_deleted"),
+            AuditEvent::ScanBlocked => write!(f, "scan_blocked"),
         }
     }
 }
@@ -305,49 +318,70 @@ pub struct ServerAuditEntry {
     pub client_id: Option<String>,
 }
 
-/// Server-side audit logger
+/// Server-side audit logger: a bounded in-memory ring (served by
+/// `/v1/audit/recent`) plus an optional append-only JSON-lines file.
 pub struct AuditLogger {
-    entries: Arc<Mutex<Vec<ServerAuditEntry>>>,
+    entries: Arc<Mutex<std::collections::VecDeque<ServerAuditEntry>>>,
     max_entries: usize,
+    file: Option<Mutex<std::fs::File>>,
 }
 
-// recent/all/clear/export_json back the audit-read API endpoints, which are
-// stubbed until the logger exposes stored entries.
-#[allow(dead_code)]
+#[allow(dead_code)] // all/clear/export_json are kept for audit export
 impl AuditLogger {
-    /// Create a new audit logger
+    /// Create a new in-memory audit logger
     pub fn new(max_entries: usize) -> Self {
         Self {
-            entries: Arc::new(Mutex::new(Vec::new())),
+            entries: Arc::new(Mutex::new(std::collections::VecDeque::new())),
             max_entries,
+            file: None,
         }
+    }
+
+    /// Also append every entry as one JSON line to `path`.
+    pub fn with_file(mut self, path: &std::path::Path) -> Result<Self> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| {
+                Error::Config(format!("cannot open audit file {}: {}", path.display(), e))
+            })?;
+        self.file = Some(Mutex::new(file));
+        Ok(self)
     }
 
     /// Log an audit entry
     pub fn log(&self, entry: &ServerAuditEntry) {
-        let mut entries = self.entries.lock();
-        entries.push(entry.clone());
+        if let Some(file) = &self.file {
+            use std::io::Write;
+            if let Ok(mut line) = serde_json::to_vec(entry) {
+                line.push(b'\n');
+                if let Err(e) = file.lock().write_all(&line) {
+                    tracing::error!("failed to write audit entry: {}", e);
+                }
+            }
+        }
 
-        // Keep only the most recent entries
-        if entries.len() > self.max_entries {
-            entries.remove(0);
+        let mut entries = self.entries.lock();
+        entries.push_back(entry.clone());
+        while entries.len() > self.max_entries {
+            entries.pop_front();
         }
     }
 
     /// Get recent entries
     pub fn recent(&self, limit: usize) -> Vec<ServerAuditEntry> {
         let entries = self.entries.lock();
-        let start = if entries.len() > limit {
-            entries.len() - limit
-        } else {
-            0
-        };
-        entries[start..].to_vec()
+        let skip = entries.len().saturating_sub(limit);
+        entries.iter().skip(skip).cloned().collect()
     }
 
     /// Get all entries
     pub fn all(&self) -> Vec<ServerAuditEntry> {
-        self.entries.lock().clone()
+        self.entries.lock().iter().cloned().collect()
     }
 
     /// Clear all entries

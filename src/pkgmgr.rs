@@ -12,9 +12,12 @@ use rusqlite::{params, Connection, Result as SqliteResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::config::{AuthConfig, Config, RegistryAuthType, RegistryConfig, RegistryType};
+use crate::config::{
+    AuthConfig, Config, RegistryAuthType, RegistryConfig, RegistryType, ScanEnforce,
+};
 use crate::error::{Error, Result};
 
 /// Registry URL used when one is configured but not named.
@@ -235,7 +238,7 @@ pub struct RegistryState {
 
 /// Package manager state
 pub struct PackageManager {
-    /// Path to config directory (~/.kungfu)
+    /// Path to the data directory (`config::data_dir()`, default ~/.kungfu)
     config_dir: PathBuf,
     /// Path to installed skills
     skills_dir: PathBuf,
@@ -245,20 +248,92 @@ pub struct PackageManager {
     auth_config: AuthConfig,
     /// HTTP client for requests
     client: reqwest::Client,
+    /// What a security scan of a freshly downloaded skill may veto
+    scan_enforce: ScanEnforce,
+}
+
+/// Largest total uncompressed size accepted from a skill archive.
+const MAX_ARCHIVE_BYTES: u64 = 100 * 1024 * 1024;
+/// Most entries accepted from a skill archive.
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+
+/// Registry-supplied names and versions become directory names, so they must
+/// be a single, plain path component.
+fn validate_path_component(kind: &str, value: &str) -> Result<()> {
+    let ok = !value.is_empty()
+        && value.len() <= 128
+        && value != "."
+        && value != ".."
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Validation(format!(
+            "refusing to install: invalid skill {} {:?} from registry",
+            kind, value
+        )))
+    }
+}
+
+/// Extract a zip archive into `dest`, rejecting entries that would land
+/// outside it (zip-slip) and archives that expand beyond sane limits.
+pub(crate) fn extract_zip_safely(bytes: &[u8], dest: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| Error::Validation(format!("Invalid zip: {}", e)))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(Error::Validation(format!(
+            "archive has {} entries (limit {})",
+            archive.len(),
+            MAX_ARCHIVE_ENTRIES
+        )));
+    }
+
+    let mut total: u64 = 0;
+    for i in 0..archive.len() {
+        let mut file = archive
+            .by_index(i)
+            .map_err(|e| Error::Validation(format!("Zip error: {}", e)))?;
+        let rel = file.enclosed_name().ok_or_else(|| {
+            Error::Validation(format!(
+                "archive entry escapes the skill directory: {:?}",
+                file.name()
+            ))
+        })?;
+        let outpath = dest.join(rel);
+
+        if file.is_dir() {
+            fs::create_dir_all(&outpath)?;
+            continue;
+        }
+        if file.is_symlink() {
+            return Err(Error::Validation(format!(
+                "archive entry is a symlink, which is not allowed: {:?}",
+                file.name()
+            )));
+        }
+        if let Some(parent) = outpath.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut outfile = fs::File::create(&outpath)?;
+        let remaining = MAX_ARCHIVE_BYTES.saturating_sub(total);
+        let written = std::io::copy(&mut (&mut file).take(remaining + 1), &mut outfile)?;
+        total += written;
+        if total > MAX_ARCHIVE_BYTES {
+            return Err(Error::Validation(format!(
+                "archive expands beyond {} MB",
+                MAX_ARCHIVE_BYTES / 1024 / 1024
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl PackageManager {
-    /// Create a new package manager instance with default configuration
-    pub fn new() -> Result<Self> {
-        Self::from_config(&Config::default())
-    }
-
     /// Create a package manager from configuration
     pub fn from_config(config: &Config) -> Result<Self> {
-        let home = dirs::home_dir()
-            .ok_or_else(|| Error::Config("Could not determine home directory".to_string()))?;
-
-        let config_dir = home.join(".kungfu");
+        let config_dir = crate::config::data_dir();
         let skills_dir = config_dir.join("skills");
 
         // Create directories if needed
@@ -304,7 +379,78 @@ impl PackageManager {
             registries,
             auth_config: config.auth.clone(),
             client,
+            scan_enforce: config.scan.enforce,
         })
+    }
+
+    /// Override the configured scan enforcement (e.g. `install --scan-strict`).
+    pub fn set_scan_enforce(&mut self, enforce: ScanEnforce) {
+        self.scan_enforce = enforce;
+    }
+
+    /// Create an empty staging directory for a download, next to the final
+    /// location so the later rename stays on one filesystem.
+    fn staging_dir(&self, entry: &SkillEntry) -> Result<PathBuf> {
+        validate_path_component("name", &entry.name)?;
+        validate_path_component("version", &entry.version)?;
+        let staging = self.skills_dir.join(".staging").join(format!(
+            "{}-{}",
+            entry.name,
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&staging)?;
+        Ok(staging)
+    }
+
+    /// Scan a staged download, then move it into place and record it.
+    /// With `ScanEnforce::Block`, Critical findings abort the install and
+    /// nothing is left behind.
+    fn finalize_install(&self, entry: &SkillEntry, staging: &Path) -> Result<InstallResult> {
+        let outcome = (|| -> Result<InstallResult> {
+            if self.scan_enforce != ScanEnforce::Off {
+                let mut result = crate::scan::scan_skill(staging)?;
+                result.skill_name = entry.name.clone();
+                if result.overall_status != crate::scan::SecurityStatus::Clean {
+                    crate::scan::print_scan_result(&result, false);
+                }
+                if self.scan_enforce == ScanEnforce::Block
+                    && result.overall_status == crate::scan::SecurityStatus::Critical
+                {
+                    return Err(Error::Validation(format!(
+                        "security scan found critical issues in {} {}; not installed \
+                         (scan enforcement is \"block\")",
+                        entry.name, entry.version
+                    )));
+                }
+            }
+
+            let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
+            if skill_dir.exists() {
+                fs::remove_dir_all(&skill_dir)?;
+            }
+            if let Some(parent) = skill_dir.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::rename(staging, &skill_dir)?;
+
+            let conn = self.open_installed_db()?;
+            conn.execute(
+                "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
+                params![entry.name, entry.version, entry.source_registry],
+            )
+            .map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
+
+            Ok(InstallResult {
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                already_installed: false,
+                upgraded: false,
+            })
+        })();
+        if staging.exists() {
+            let _ = fs::remove_dir_all(staging);
+        }
+        outcome
     }
 
     /// Get authorization header for a registry
@@ -376,6 +522,14 @@ impl PackageManager {
     }
 
     /// Get list of configured registries
+    /// Each registry with the path of its local index.
+    pub fn registry_states(&self) -> Vec<(&RegistryConfig, &Path)> {
+        self.registries
+            .iter()
+            .map(|r| (&r.config, r.index_path.as_path()))
+            .collect()
+    }
+
     pub fn list_registries(&self) -> Vec<&RegistryConfig> {
         self.registries.iter().map(|r| &r.config).collect()
     }
@@ -1214,11 +1368,8 @@ impl PackageManager {
             .trim_start_matches("https://github.com/")
             .trim_end_matches('/');
 
-        // Create skill directory
-        let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
-        fs::create_dir_all(&skill_dir)?;
-
-        let client = reqwest::Client::new();
+        let skill_dir = self.staging_dir(entry)?;
+        let client = self.client.clone();
 
         // Use GitHub tree API to find the skill location
         let tree_url = format!(
@@ -1304,27 +1455,16 @@ impl PackageManager {
         }
 
         if !downloaded_any {
+            let _ = fs::remove_dir_all(&skill_dir);
             return Err(Error::Internal(format!(
                 "Could not download any skill files for {} from {}",
                 entry.name, source_repo
             )));
         }
 
-        // Record installation
-        let conn = self.open_installed_db()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
-            params![entry.name, entry.version, entry.source_registry],
-        ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
-
+        let result = self.finalize_install(entry, &skill_dir)?;
         println!("Installed {} from skills.sh", entry.name);
-
-        Ok(InstallResult {
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            already_installed: false,
-            upgraded: false,
-        })
+        Ok(result)
     }
 
     /// Install from a standard registry (zip package)
@@ -1332,8 +1472,8 @@ impl PackageManager {
         println!("Downloading {}@{}...", entry.name, entry.version);
 
         // Download the skill package
-        let client = reqwest::Client::new();
-        let response = client
+        let response = self
+            .client
             .get(&entry.download_url)
             .send()
             .await
@@ -1363,48 +1503,15 @@ impl PackageManager {
             )));
         }
 
-        // Extract to skills directory
-        let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
-        fs::create_dir_all(&skill_dir)?;
-
-        // Extract zip
-        let cursor = std::io::Cursor::new(bytes.to_vec());
-        let mut archive = zip::ZipArchive::new(cursor)
-            .map_err(|e| Error::Internal(format!("Invalid zip: {}", e)))?;
-
-        for i in 0..archive.len() {
-            let mut file = archive
-                .by_index(i)
-                .map_err(|e| Error::Internal(format!("Zip error: {}", e)))?;
-
-            let outpath = skill_dir.join(file.name());
-
-            if file.name().ends_with('/') {
-                fs::create_dir_all(&outpath)?;
-            } else {
-                if let Some(parent) = outpath.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                let mut outfile = fs::File::create(&outpath)?;
-                std::io::copy(&mut file, &mut outfile)?;
-            }
+        let staging = self.staging_dir(entry)?;
+        if let Err(e) = extract_zip_safely(&bytes, &staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
         }
 
-        // Record installation (with source registry tracking)
-        let conn = self.open_installed_db()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
-            params![entry.name, entry.version, entry.source_registry],
-        ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
-
+        let result = self.finalize_install(entry, &staging)?;
         println!("Installed {} version {}", entry.name, entry.version);
-
-        Ok(InstallResult {
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            already_installed: false,
-            upgraded: false,
-        })
+        Ok(result)
     }
 
     /// Install from a GitHub tap (download individual files)
@@ -1414,9 +1521,7 @@ impl PackageManager {
             entry.name, entry.version
         );
 
-        // Create skill directory
-        let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
-        fs::create_dir_all(&skill_dir)?;
+        let skill_dir = self.staging_dir(entry)?;
 
         // Get registry config to access auth
         let registry_config = entry
@@ -1427,9 +1532,16 @@ impl PackageManager {
 
         // Download SKILL.md
         let skill_md_url = format!("{}/SKILL.md", entry.download_url);
-        let content = self
+        let content = match self
             .download_github_file(&skill_md_url, registry_config)
-            .await?;
+            .await
+        {
+            Ok(content) => content,
+            Err(e) => {
+                let _ = fs::remove_dir_all(&skill_dir);
+                return Err(e);
+            }
+        };
         fs::write(skill_dir.join("SKILL.md"), &content)?;
 
         // Parse SKILL.md to find additional files (scripts directory, etc.)
@@ -1445,25 +1557,9 @@ impl PackageManager {
             }
         }
 
-        // Try to download scripts directory contents
-        // This would require using GitHub API to list directory contents
-        // For simplicity, we'll rely on the skill having explicit file references
-
-        // Record installation
-        let conn = self.open_installed_db()?;
-        conn.execute(
-            "INSERT OR REPLACE INTO installed (name, version, installed_at, source_registry) VALUES (?, ?, datetime('now'), ?)",
-            params![entry.name, entry.version, entry.source_registry],
-        ).map_err(|e| Error::Internal(format!("Failed to record installation: {}", e)))?;
-
+        let result = self.finalize_install(entry, &skill_dir)?;
         println!("Installed {} version {}", entry.name, entry.version);
-
-        Ok(InstallResult {
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            already_installed: false,
-            upgraded: false,
-        })
+        Ok(result)
     }
 
     /// Download a file from GitHub with optional authentication
