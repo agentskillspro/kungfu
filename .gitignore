@@ -18,6 +18,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+# ...the Python packaging rule above must not hide the web UI's source modules
+!web-ui/src/lib/
 lib64/
 parts/
 sdist/
