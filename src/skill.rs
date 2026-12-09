@@ -491,10 +491,10 @@ impl LoadedSkill {
         scripts.sort_by_key(|s| {
             let file = s.path.trim_start_matches("scripts/");
             let stem = file.split('.').next().unwrap_or("");
-            let rank = if declared
-                .as_deref()
-                .is_some_and(|c| c.split_whitespace().any(|w| w.trim_start_matches("./") == s.path))
-            {
+            let rank = if declared.as_deref().is_some_and(|c| {
+                c.split_whitespace()
+                    .any(|w| w.trim_start_matches("./") == s.path)
+            }) {
                 0
             } else if file.starts_with('.') {
                 4

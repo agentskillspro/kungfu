@@ -122,9 +122,15 @@ struct GitHubTree {
 struct GitHubTreeItem {
     path: String,
     #[serde(rename = "type")]
-    #[allow(dead_code)]
     item_type: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    size: Option<u64>,
 }
+
+/// Most files taken from one skill folder on GitHub.
+const MAX_GITHUB_FILES: usize = 500;
 
 /// Information about a skill discovered in a GitHub repository
 #[derive(Debug, Clone)]
@@ -397,6 +403,22 @@ pub fn create_skill_zip(skill_dir: &Path) -> Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
+/// Index file for a registry. Names like "owner/repo" (GitHub taps) must not
+/// turn into subdirectories.
+fn index_file_name(registry_name: &str) -> String {
+    let safe: String = registry_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("index-{}.db", safe)
+}
+
 /// Whether two URLs share scheme, host and port.
 fn same_origin(a: &str, b: &str) -> bool {
     match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
@@ -451,7 +473,7 @@ impl PackageManager {
         let registries: Vec<RegistryState> = registry_configs
             .into_iter()
             .map(|cfg| {
-                let index_path = config_dir.join(format!("index-{}.db", cfg.name));
+                let index_path = config_dir.join(index_file_name(&cfg.name));
                 RegistryState {
                     config: cfg,
                     index_path,
@@ -673,7 +695,7 @@ impl PackageManager {
                 config.name
             )));
         }
-        let index_path = self.config_dir.join(format!("index-{}.db", config.name));
+        let index_path = self.config_dir.join(index_file_name(&config.name));
         self.registries.push(RegistryState { config, index_path });
         self.registries
             .sort_by_key(|a| std::cmp::Reverse(a.config.priority));
@@ -1557,35 +1579,13 @@ impl PackageManager {
 
         println!("Found skill at: {}", base_path);
 
-        // Download all files from the skill directory
-        let skill_files = ["SKILL.md", "AGENTS.md", "README.md", "metadata.json"];
-        let mut downloaded_any = false;
-
-        for filename in &skill_files {
-            let url = format!(
-                "https://raw.githubusercontent.com/{}/main/{}/{}",
-                repo_path, base_path, filename
-            );
-
-            match client.get(&url).send().await {
-                Ok(response) if response.status().is_success() => {
-                    let content = response.bytes().await.map_err(|e| {
-                        Error::Internal(format!("Failed to read {}: {}", filename, e))
-                    })?;
-                    fs::write(skill_dir.join(filename), &content)?;
-                    downloaded_any = true;
-                    println!("  Downloaded {}", filename);
-                }
-                _ => continue,
-            }
-        }
-
-        if !downloaded_any {
+        // Download the whole skill folder (scripts and resources included)
+        if let Err(e) = self
+            .download_github_dir(repo_path, "main", &base_path, &skill_dir, None)
+            .await
+        {
             let _ = fs::remove_dir_all(&skill_dir);
-            return Err(Error::Internal(format!(
-                "Could not download any skill files for {} from {}",
-                entry.name, source_repo
-            )));
+            return Err(e);
         }
 
         let result = self.finalize_install(entry, &skill_dir)?;
@@ -1646,36 +1646,115 @@ impl PackageManager {
             .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
             .map(|r| &r.config);
 
-        // Download SKILL.md
-        let skill_md_url = format!("{}/SKILL.md", entry.download_url);
-        let content = match self
-            .download_github_file(&skill_md_url, registry_config)
+        // download_url is https://raw.githubusercontent.com/<owner>/<repo>/<branch>[/<dir>]
+        let location = entry
+            .download_url
+            .strip_prefix("https://raw.githubusercontent.com/")
+            .map(|rest| rest.splitn(4, '/').collect::<Vec<_>>());
+        let Some([owner, repo, branch, rest @ ..]) = location.as_deref() else {
+            let _ = fs::remove_dir_all(&skill_dir);
+            return Err(Error::Validation(format!(
+                "unexpected GitHub location for {}: {}",
+                entry.name, entry.download_url
+            )));
+        };
+        let dir = rest.first().copied().unwrap_or("");
+        if let Err(e) = self
+            .download_github_dir(
+                &format!("{}/{}", owner, repo),
+                branch,
+                dir,
+                &skill_dir,
+                registry_config,
+            )
             .await
         {
-            Ok(content) => content,
-            Err(e) => {
-                let _ = fs::remove_dir_all(&skill_dir);
-                return Err(e);
-            }
-        };
-        fs::write(skill_dir.join("SKILL.md"), &content)?;
-
-        // Parse SKILL.md to find additional files (scripts directory, etc.)
-        // For now, we just install SKILL.md - scripts are typically in subdirectories
-        // which we can enumerate via the GitHub API if needed
-
-        // Try to download common skill files
-        let common_files = ["skill.wasm", "main.py", "main.js", "main.sh"];
-        for filename in common_files {
-            let file_url = format!("{}/{}", entry.download_url, filename);
-            if let Ok(file_content) = self.download_github_file(&file_url, registry_config).await {
-                fs::write(skill_dir.join(filename), &file_content)?;
-            }
+            let _ = fs::remove_dir_all(&skill_dir);
+            return Err(e);
         }
 
         let result = self.finalize_install(entry, &skill_dir)?;
         println!("Installed {} version {}", entry.name, entry.version);
         Ok(result)
+    }
+
+    /// Download every file under `dir` of a GitHub repository into `dest`,
+    /// keeping the layout. Symlinks are skipped; file count, total size and
+    /// paths are checked before anything is fetched.
+    async fn download_github_dir(
+        &self,
+        owner_repo: &str,
+        branch: &str,
+        dir: &str,
+        dest: &Path,
+        registry_config: Option<&RegistryConfig>,
+    ) -> Result<usize> {
+        let tree_url = format!(
+            "https://api.github.com/repos/{}/git/trees/{}?recursive=1",
+            owner_repo, branch
+        );
+        let tree: GitHubTree = serde_json::from_slice(
+            &self
+                .download_github_file(&tree_url, registry_config)
+                .await?,
+        )
+        .map_err(|e| Error::GitHubApi(format!("Failed to parse repository tree: {}", e)))?;
+
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", dir.trim_end_matches('/'))
+        };
+        let files: Vec<_> = tree
+            .tree
+            .into_iter()
+            .filter(|i| i.item_type == "blob" && i.mode != "120000")
+            .filter(|i| i.path.starts_with(&prefix))
+            .collect();
+        if files.len() > MAX_GITHUB_FILES {
+            return Err(Error::Validation(format!(
+                "{}/{} has {} files (limit {})",
+                owner_repo,
+                dir,
+                files.len(),
+                MAX_GITHUB_FILES
+            )));
+        }
+        let total: u64 = files.iter().filter_map(|f| f.size).sum();
+        if total > MAX_ARCHIVE_BYTES {
+            return Err(Error::Validation(format!(
+                "{}/{} is {} MB (limit {} MB)",
+                owner_repo,
+                dir,
+                total / 1024 / 1024,
+                MAX_ARCHIVE_BYTES / 1024 / 1024
+            )));
+        }
+        if !files
+            .iter()
+            .any(|f| f.path == format!("{}SKILL.md", prefix))
+        {
+            return Err(Error::Validation(format!(
+                "no SKILL.md in {}/{}",
+                owner_repo, dir
+            )));
+        }
+
+        for file in &files {
+            let rel = &file.path[prefix.len()..];
+            let out = crate::fsutil::safe_join(dest, rel)?;
+            let url = format!(
+                "https://raw.githubusercontent.com/{}/{}/{}",
+                owner_repo, branch, file.path
+            );
+            let bytes = self.download_github_file(&url, registry_config).await?;
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&out, bytes)?;
+        }
+        println!("  Downloaded {} files", files.len());
+        Ok(files.len())
     }
 
     /// Download a file from GitHub with optional authentication
@@ -2109,6 +2188,15 @@ pub struct InstalledSkill {
 #[cfg(test)]
 mod tests {
     use super::same_origin;
+
+    #[test]
+    fn index_file_names_stay_in_the_data_dir() {
+        assert_eq!(
+            super::index_file_name("agentskillspro/kungfu"),
+            "index-agentskillspro_kungfu.db"
+        );
+        assert_eq!(super::index_file_name("../x"), "index-.._x.db");
+    }
 
     #[test]
     fn credentials_stay_on_the_registry_origin() {
