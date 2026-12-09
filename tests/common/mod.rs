@@ -107,7 +107,8 @@ impl TestServer {
                 let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
                     continue;
                 };
-                if entry["fields"]["message"] == "Server listening (HTTP)" {
+                let message = entry["fields"]["message"].as_str().unwrap_or_default();
+                if message.starts_with("Server listening (HTTP") {
                     let addr = entry["fields"]["address"].as_str().unwrap_or_default();
                     if let Some(port) = addr.rsplit(':').next().and_then(|p| p.parse().ok()) {
                         return port;

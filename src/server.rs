@@ -544,6 +544,9 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     // Check if TLS is configured
     if let Some(tls_config) = server_config.tls {
         // Load TLS configuration
+        // Install the process-wide crypto provider before building the
+        // TLS config (no-op if something already installed one).
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let rustls_config = axum_server::tls_rustls::RustlsConfig::from_pem_file(
             &tls_config.cert_path,
             &tls_config.key_path,
@@ -551,12 +554,18 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .await
         .map_err(|e| Error::Config(format!("Failed to load TLS config: {}", e)))?;
 
-        info!(address = %addr, "Server listening (HTTPS)");
-        print_ready_banner("https", addr, &skills_dir_display, skill_count, auth_on);
-
         // Create graceful shutdown handle
         let handle = axum_server::Handle::new();
         let shutdown_handle = handle.clone();
+
+        // Report the real address once bound (--port 0 picks one)
+        let listening = handle.clone();
+        tokio::spawn(async move {
+            if let Some(bound) = listening.listening().await {
+                info!(address = %bound, "Server listening (HTTPS)");
+                print_ready_banner("https", bound, &skills_dir_display, skill_count, auth_on);
+            }
+        });
 
         // Spawn shutdown signal handler
         tokio::spawn(async move {
