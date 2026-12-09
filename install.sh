@@ -1,234 +1,120 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+# Install kungfu — a self-hosted server and scanner for Agent Skills.
+#
+#   curl -fsSL https://raw.githubusercontent.com/claudeskillspro/kungfu/main/install.sh | sh
+#
+# Downloads the release binary for this machine, verifies it against the
+# release's SHA256SUMS, and installs it to ~/.local/bin (no sudo needed).
+#
+# Options (flags or environment variables):
+#   --version X.Y.Z    KUNGFU_VERSION     install a specific release (default: latest)
+#   --bin-dir DIR      KUNGFU_BIN_DIR     install directory (default: ~/.local/bin)
+#                      KUNGFU_BASE_URL    download from a mirror instead of GitHub
+#                                         (a directory holding the release files)
+set -eu
 
-# KungFu Installer
-# Builds from source and installs the kungfu binary with embedded Web UI.
+REPO="claudeskillspro/kungfu"
+VERSION="${KUNGFU_VERSION:-latest}"
+BIN_DIR="${KUNGFU_BIN_DIR:-$HOME/.local/bin}"
+BASE_URL="${KUNGFU_BASE_URL:-}"
 
-INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
-BUILD_TYPE="${BUILD_TYPE:-release}"
-SKIP_WEBUI="${SKIP_WEBUI:-false}"
+say() { printf '%s\n' "$*"; }
+fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
-BLUE='\033[0;34m'
-NC='\033[0m'
-
-info()  { echo -e "${BLUE}[info]${NC}  $*"; }
-ok()    { echo -e "${GREEN}[ok]${NC}    $*"; }
-warn()  { echo -e "${YELLOW}[warn]${NC}  $*"; }
-error() { echo -e "${RED}[error]${NC} $*" >&2; }
-
-# ------------------------------------------------------------------
-# Prerequisite checks
-# ------------------------------------------------------------------
-check_prerequisites() {
-    info "Checking prerequisites..."
-
-    if ! command -v cargo &>/dev/null; then
-        error "Rust toolchain not found. Install from https://rustup.rs"
-        exit 1
-    fi
-    ok "Rust toolchain found ($(rustc --version))"
-
-    if [ "$SKIP_WEBUI" = "false" ]; then
-        if ! command -v node &>/dev/null; then
-            error "Node.js not found. Install from https://nodejs.org (v18+)"
-            exit 1
-        fi
-        ok "Node.js found ($(node --version))"
-
-        if ! command -v npm &>/dev/null; then
-            error "npm not found."
-            exit 1
-        fi
-        ok "npm found ($(npm --version))"
-    fi
-}
-
-# ------------------------------------------------------------------
-# Build Web UI
-# ------------------------------------------------------------------
-build_webui() {
-    if [ "$SKIP_WEBUI" = "false" ]; then
-        info "Building Web UI..."
-        pushd web-ui >/dev/null
-        npm install --prefer-offline --no-audit --no-fund 2>/dev/null
-        npm run build
-        popd >/dev/null
-        ok "Web UI built successfully"
-    else
-        warn "Skipping Web UI build (SKIP_WEBUI=true)"
-    fi
-}
-
-# ------------------------------------------------------------------
-# Build binary
-# ------------------------------------------------------------------
-build_binary() {
-    info "Building kungfu binary (${BUILD_TYPE})..."
-
-    # Embed the web UI only when it was actually built. `embedded-ui` reads
-    # web-ui/dist at COMPILE time, so enabling it after SKIP_WEBUI=true fails the
-    # build outright; leaving it OFF after building the UI is worse in the other
-    # direction — npm runs, dist appears, and the binary still answers
-    # `web_ui_not_bundled` on /ui with nothing to explain the contradiction.
-    FEATURES=()
-    if [ "$SKIP_WEBUI" = "false" ] && [ -d web-ui/dist ]; then
-        FEATURES=(--features embedded-ui)
-        info "Embedding the web UI into the binary"
-    else
-        warn "Building WITHOUT the web UI; /ui will report web_ui_not_bundled"
-    fi
-
-    if [ "$BUILD_TYPE" = "release" ]; then
-        cargo build --release "${FEATURES[@]}"
-        BINARY_PATH="target/release/kungfu"
-    else
-        cargo build "${FEATURES[@]}"
-        BINARY_PATH="target/debug/kungfu"
-    fi
-
-    if [ ! -f "$BINARY_PATH" ]; then
-        error "Build failed - binary not found at $BINARY_PATH"
-        exit 1
-    fi
-
-    ok "Binary built: $BINARY_PATH ($(du -h "$BINARY_PATH" | cut -f1))"
-}
-
-# ------------------------------------------------------------------
-# Install
-# ------------------------------------------------------------------
-install_binary() {
-    info "Installing to ${INSTALL_DIR}/kungfu..."
-
-    if [ -w "$INSTALL_DIR" ]; then
-        cp "$BINARY_PATH" "${INSTALL_DIR}/kungfu"
-    else
-        warn "Requires sudo to install to $INSTALL_DIR"
-        sudo cp "$BINARY_PATH" "${INSTALL_DIR}/kungfu"
-        sudo chmod +x "${INSTALL_DIR}/kungfu"
-    fi
-
-    ok "Installed: ${INSTALL_DIR}/kungfu"
-}
-
-# ------------------------------------------------------------------
-# Post-install setup
-# ------------------------------------------------------------------
-post_install() {
-    KUNGFU_HOME="${HOME}/.kungfu"
-
-    if [ ! -d "$KUNGFU_HOME" ]; then
-        mkdir -p "${KUNGFU_HOME}/skills"
-        info "Created ${KUNGFU_HOME}/skills"
-    fi
-
-    if [ ! -f "${KUNGFU_HOME}/config.toml" ]; then
-        cat > "${KUNGFU_HOME}/config.toml" <<'EOF'
-[server]
-host = "127.0.0.1"
-port = 8400
-
-[runtime]
-timeout_ms = 30000
-
-[skills]
-path = "~/.kungfu/skills"
-
-[[registry]]
-name = "claudeskillspro"
-url = "https://raw.githubusercontent.com/claudeskillspro/kungfu-registry/main"
-registry_type = "github"
-priority = 100
-EOF
-        ok "Created default config at ${KUNGFU_HOME}/config.toml"
-    fi
-}
-
-# ------------------------------------------------------------------
-# Verify
-# ------------------------------------------------------------------
-verify_install() {
-    echo ""
-    if command -v kungfu &>/dev/null; then
-        ok "kungfu is available on PATH"
-        info "Version: $(kungfu --version 2>/dev/null || echo 'unknown')"
-    else
-        warn "kungfu is not on PATH. Add ${INSTALL_DIR} to your PATH:"
-        echo "    export PATH=\"${INSTALL_DIR}:\$PATH\""
-    fi
-    echo ""
-    info "Quick start:"
-    echo "    kungfu serve --skills-dir ~/.kungfu/skills"
-    echo "    # Web UI available at http://localhost:8400/ui"
-    echo ""
-}
-
-# ------------------------------------------------------------------
-# Main
-# ------------------------------------------------------------------
-main() {
-    echo ""
-    echo -e "${BLUE}KungFu Installer${NC}"
-    echo "────────────────────────────────"
-    echo ""
-
-    # Ensure we're in the project root
-    if [ ! -f "Cargo.toml" ]; then
-        error "Run this script from the project root (where Cargo.toml is)."
-        exit 1
-    fi
-
-    check_prerequisites
-    echo ""
-    build_webui
-    echo ""
-    build_binary
-    echo ""
-    install_binary
-    post_install
-    echo ""
-    verify_install
-}
-
-# Parse arguments
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        --debug)
-            BUILD_TYPE="debug"
-            shift
-            ;;
-        --skip-webui)
-            SKIP_WEBUI="true"
-            shift
-            ;;
-        --install-dir)
-            INSTALL_DIR="$2"
-            shift 2
-            ;;
-        --help|-h)
-            echo "Usage: ./install.sh [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --debug         Build debug binary (faster compile, larger binary)"
-            echo "  --skip-webui    Skip building the Web UI (no embedded UI)"
-            echo "  --install-dir   Installation directory [default: /usr/local/bin]"
-            echo "  -h, --help      Show this help"
-            echo ""
-            echo "Environment variables:"
-            echo "  INSTALL_DIR     Installation directory"
-            echo "  BUILD_TYPE      'release' (default) or 'debug'"
-            echo "  SKIP_WEBUI      Set to 'true' to skip Web UI build"
-            exit 0
-            ;;
-        *)
-            error "Unknown option: $1"
-            exit 1
-            ;;
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
+        --bin-dir) BIN_DIR="${2:?--bin-dir needs a value}"; shift 2 ;;
+        -h|--help) sed -n '2,14p' "$0" 2>/dev/null || true; exit 0 ;;
+        *) fail "unknown option: $1" ;;
     esac
 done
 
-main
+detect_target() {
+    os=$(uname -s)
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64|amd64) arch=x86_64 ;;
+        arm64|aarch64) arch=aarch64 ;;
+        *) return 1 ;;
+    esac
+    case "$os" in
+        Linux) echo "${arch}-unknown-linux-gnu" ;;
+        Darwin) echo "${arch}-apple-darwin" ;;
+        *) return 1 ;;
+    esac
+}
+
+download() { # url dest
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        fail "need curl or wget"
+    fi
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | cut -d ' ' -f 1
+    else
+        fail "need sha256sum or shasum to verify the download"
+    fi
+}
+
+fallback_to_cargo() {
+    say "No prebuilt kungfu binary for this platform ($(uname -s) $(uname -m))."
+    if command -v cargo >/dev/null 2>&1; then
+        say "Building from source with cargo instead..."
+        if [ "$VERSION" = "latest" ]; then
+            exec cargo install --locked kungfu-skills
+        else
+            exec cargo install --locked kungfu-skills --version "${VERSION#v}"
+        fi
+    fi
+    fail "install Rust (https://rustup.rs) and run: cargo install kungfu-skills"
+}
+
+TARGET=$(detect_target) || fallback_to_cargo
+ARCHIVE="kungfu-${TARGET}.tar.gz"
+
+if [ -z "$BASE_URL" ]; then
+    if [ "$VERSION" = "latest" ]; then
+        BASE_URL="https://github.com/${REPO}/releases/latest/download"
+    else
+        BASE_URL="https://github.com/${REPO}/releases/download/v${VERSION#v}"
+    fi
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+say "Downloading kungfu ($VERSION) for $TARGET..."
+download "$BASE_URL/$ARCHIVE" "$TMP/$ARCHIVE" || fail "download failed: $BASE_URL/$ARCHIVE"
+download "$BASE_URL/SHA256SUMS" "$TMP/SHA256SUMS" || fail "download failed: $BASE_URL/SHA256SUMS"
+
+expected=$(grep " $ARCHIVE\$" "$TMP/SHA256SUMS" | cut -d ' ' -f 1)
+[ -n "$expected" ] || fail "$ARCHIVE is not listed in SHA256SUMS"
+actual=$(sha256_of "$TMP/$ARCHIVE")
+[ "$expected" = "$actual" ] || fail "checksum mismatch for $ARCHIVE (expected $expected, got $actual)"
+
+tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
+mkdir -p "$BIN_DIR"
+install -m 0755 "$TMP/kungfu-${TARGET}/kungfu" "$BIN_DIR/kungfu"
+
+say ""
+say "Installed $("$BIN_DIR/kungfu" --version) to $BIN_DIR/kungfu"
+case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *) say ""
+       say "$BIN_DIR is not on your PATH. Add it, e.g.:"
+       say "  echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.profile && . ~/.profile" ;;
+esac
+say ""
+say "Next:"
+say "  kungfu serve                      # starts with example skills"
+say "  open http://127.0.0.1:8400/ui     # browse, run and scan them"
+say "  kungfu scan ./some-skill          # check a skill before you trust it"
