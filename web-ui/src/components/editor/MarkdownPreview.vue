@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { renderMarkdown } from '../../lib/markdown'
 
 const props = defineProps<{
   content: string
@@ -54,56 +55,9 @@ const parsed = computed(() => {
   return { metadata: {}, markdown: content, hasValidFrontmatter: false }
 })
 
-// Simple markdown to HTML conversion (basic implementation)
-const renderedMarkdown = computed(() => {
-  let md: string = parsed.value.markdown || ''
+const renderedMarkdown = computed(() => renderMarkdown(parsed.value.markdown || ''))
 
-  // Headers
-  md = md.replace(/^### (.*$)/gim, '<h3 class="text-lg font-semibold mt-4 mb-2" style="color: var(--text-primary);">$1</h3>')
-  md = md.replace(/^## (.*$)/gim, '<h2 class="text-xl font-semibold mt-6 mb-3" style="color: var(--text-primary);">$1</h2>')
-  md = md.replace(/^# (.*$)/gim, '<h1 class="text-2xl font-bold mt-6 mb-4" style="color: var(--text-primary);">$1</h1>')
-
-  // Bold and italic
-  md = md.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>')
-  md = md.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-  md = md.replace(/\*(.*?)\*/g, '<em>$1</em>')
-
-  // Code blocks
-  md = md.replace(/```(\w*)\n([\s\S]*?)```/g, (_match: string, _lang: string, code: string) => {
-    return `<pre class="p-4 rounded-lg overflow-auto my-4" style="background-color: var(--bg-tertiary);"><code class="text-sm font-mono" style="color: var(--text-primary);">${escapeHtml(code.trim())}</code></pre>`
-  })
-
-  // Inline code
-  md = md.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded text-sm font-mono" style="background-color: var(--bg-tertiary); color: var(--accent-primary);">$1</code>')
-
-  // Lists
-  md = md.replace(/^\s*[-*]\s+(.*$)/gim, '<li class="ml-4" style="color: var(--text-secondary);">$1</li>')
-  md = md.replace(/(<li.*<\/li>)\n(<li)/g, '$1$2')
-  md = md.replace(/(<li.*<\/li>)/g, '<ul class="list-disc my-2">$1</ul>')
-
-  // Links
-  md = md.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" class="underline" style="color: var(--accent-primary);" target="_blank" rel="noopener">$1</a>')
-
-  // Paragraphs
-  md = md.replace(/\n\n/g, '</p><p class="my-3" style="color: var(--text-secondary);">')
-  md = `<p class="my-3" style="color: var(--text-secondary);">${md}</p>`
-
-  // Clean up empty paragraphs
-  md = md.replace(/<p[^>]*>\s*<\/p>/g, '')
-
-  return md
-})
-
-function escapeHtml(text: string): string {
-  const map: Record<string, string> = {
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#039;'
-  }
-  return text.replace(/[&<>"']/g, m => map[m] || m)
-}
+defineExpose({ renderedMarkdown })
 </script>
 
 <template>
