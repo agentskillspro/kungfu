@@ -2256,7 +2256,7 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str, upstream: &str) -> 
             "--head", &format!("{}:{}", username, branch_name),
             "--title", &format!("Add skill: {}", skill_name),
             "--body", &format!(
-                "## New Skill Submission\n\n**Skill Name:** {}\n\n**Submitted via:** `kungfu publish --pr`\n\n---\n\nThis PR adds a new skill to the public registry.\n\nPlease review the skill and merge if it meets the quality standards.",
+                "## New Skill Submission\n\n**Skill Name:** {}\n\n**Submitted via:** `kungfu publish --pr`\n\n---\n\nThis PR adds a new skill to the registry.\n\nPlease review the skill and merge if it meets the quality standards.",
                 skill_name
             ),
         ])
