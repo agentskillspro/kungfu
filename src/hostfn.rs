@@ -83,9 +83,7 @@ impl std::fmt::Display for LogLevel {
 }
 
 /// Add host functions to the linker
-pub fn add_host_functions<T>(
-    linker: &mut Linker<T>,
-) -> Result<(), wasmtime::Error>
+pub fn add_host_functions<T>(linker: &mut Linker<T>) -> Result<(), wasmtime::Error>
 where
     T: AsRef<HostState> + 'static,
 {
@@ -173,7 +171,12 @@ where
     linker.func_wrap(
         "kungfu",
         "env_get",
-        |mut caller: Caller<'_, T>, key_ptr: i32, key_len: i32, out_ptr: i32, out_cap: i32| -> i32 {
+        |mut caller: Caller<'_, T>,
+         key_ptr: i32,
+         key_len: i32,
+         out_ptr: i32,
+         out_cap: i32|
+         -> i32 {
             let key = match read_string(&mut caller, key_ptr, key_len) {
                 Some(k) => k,
                 None => return -1,
@@ -191,7 +194,8 @@ where
                         return -2; // Buffer too small
                     }
 
-                    if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) {
+                    if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory())
+                    {
                         if memory.write(&mut caller, out_ptr as usize, bytes).is_ok() {
                             return bytes.len() as i32;
                         }
@@ -333,7 +337,13 @@ where
         "http_response_body",
         |mut caller: Caller<'_, T>, out_ptr: i32, out_cap: i32| -> i32 {
             let body = {
-                caller.data().as_ref().last_http_response.lock().body.clone()
+                caller
+                    .data()
+                    .as_ref()
+                    .last_http_response
+                    .lock()
+                    .body
+                    .clone()
             };
 
             let bytes = body.as_bytes();
@@ -356,7 +366,13 @@ where
         "http_response_error",
         |mut caller: Caller<'_, T>, out_ptr: i32, out_cap: i32| -> i32 {
             let error = {
-                caller.data().as_ref().last_http_response.lock().error.clone()
+                caller
+                    .data()
+                    .as_ref()
+                    .last_http_response
+                    .lock()
+                    .error
+                    .clone()
             };
 
             match error {
@@ -365,7 +381,8 @@ where
                     if bytes.len() > out_cap as usize {
                         return bytes.len() as i32; // Return required size
                     }
-                    if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) {
+                    if let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory())
+                    {
                         if memory.write(&mut caller, out_ptr as usize, bytes).is_ok() {
                             return bytes.len() as i32;
                         }
@@ -445,7 +462,12 @@ pub async fn http_get(url: &str, client: &reqwest::Client) -> HttpResult {
 
 /// Perform an HTTP POST request (called from async context)
 #[allow(dead_code)]
-pub async fn http_post(url: &str, body: &str, content_type: &str, client: &reqwest::Client) -> HttpResult {
+pub async fn http_post(
+    url: &str,
+    body: &str,
+    content_type: &str,
+    client: &reqwest::Client,
+) -> HttpResult {
     match client
         .post(url)
         .header("Content-Type", content_type)

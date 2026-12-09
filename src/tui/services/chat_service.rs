@@ -81,7 +81,12 @@ impl ChatService {
         });
 
         // Get available skill names
-        let skills: Vec<String> = self.registry.list().iter().map(|s| s.name.clone()).collect();
+        let skills: Vec<String> = self
+            .registry
+            .list()
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
 
         // Generate response
         let response = self.provider.generate(&self.messages, &skills).await;
@@ -90,24 +95,35 @@ impl ChatService {
         let final_response = if let Some(ref call) = response.skill_call {
             if call.status == SkillCallStatus::Pending {
                 // Execute the skill
-                let result = self.execute_skill_internal(&call.skill_name, call.arguments.clone()).await;
+                let result = self
+                    .execute_skill_internal(&call.skill_name, call.arguments.clone())
+                    .await;
 
                 let completed_call = SkillCall {
                     skill_name: call.skill_name.clone(),
                     arguments: call.arguments.clone(),
                     result: result.as_ref().ok().cloned(),
                     duration_ms: Some(0), // TODO: track actual duration
-                    status: if result.is_ok() { SkillCallStatus::Completed } else { SkillCallStatus::Error },
+                    status: if result.is_ok() {
+                        SkillCallStatus::Completed
+                    } else {
+                        SkillCallStatus::Error
+                    },
                 };
 
                 // Format response with skill result
                 let result_text = match &result {
-                    Ok(output) => serde_json::to_string_pretty(output).unwrap_or_else(|_| output.to_string()),
+                    Ok(output) => {
+                        serde_json::to_string_pretty(output).unwrap_or_else(|_| output.to_string())
+                    }
                     Err(e) => format!("Error: {}", e),
                 };
 
                 ChatResponse {
-                    content: format!("{}\n\nSkill result:\n```json\n{}\n```", response.content, result_text),
+                    content: format!(
+                        "{}\n\nSkill result:\n```json\n{}\n```",
+                        response.content, result_text
+                    ),
                     skill_call: Some(completed_call),
                 }
             } else {
@@ -128,14 +144,24 @@ impl ChatService {
     }
 
     /// Execute a skill by name
-    pub async fn execute_skill(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
+    pub async fn execute_skill(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         self.execute_skill_internal(name, arguments).await
     }
 
     /// Internal skill execution
-    async fn execute_skill_internal(&self, name: &str, arguments: serde_json::Value) -> Result<serde_json::Value, String> {
+    async fn execute_skill_internal(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         // Get the skill from registry
-        let skill = self.registry.get(name)
+        let skill = self
+            .registry
+            .get(name)
             .ok_or_else(|| format!("Skill '{}' not found", name))?;
 
         // Check if skill has WASM
@@ -144,14 +170,18 @@ impl ChatService {
         }
 
         // Get WASM runtime
-        let runtime = self.wasm_runtime.as_ref()
+        let runtime = self
+            .wasm_runtime
+            .as_ref()
             .ok_or_else(|| "WASM runtime not available".to_string())?;
 
         // Create resource limits
         let limits = ResourceLimits::default();
 
         // Execute
-        let result = runtime.execute(&skill, arguments, limits).await
+        let result = runtime
+            .execute(&skill, arguments, limits)
+            .await
             .map_err(|e| format!("Execution failed: {}", e))?;
 
         if result.status == "ok" {

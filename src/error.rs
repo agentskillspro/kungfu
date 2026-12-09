@@ -100,45 +100,69 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let (status, code, message) = match &self {
             Error::SkillNotFound(_) => (StatusCode::NOT_FOUND, "SKILL_NOT_FOUND", self.to_string()),
-            Error::SkillExecution(_) => {
-                (StatusCode::BAD_REQUEST, "SKILL_EXECUTION_ERROR", self.to_string())
-            }
-            Error::InvalidManifest(_) => {
-                (StatusCode::BAD_REQUEST, "INVALID_MANIFEST", self.to_string())
-            }
-            Error::Validation(_) => (StatusCode::BAD_REQUEST, "VALIDATION_ERROR", self.to_string()),
-            Error::ResourceLimit(_) => {
-                (StatusCode::TOO_MANY_REQUESTS, "RESOURCE_LIMIT", self.to_string())
-            }
+            Error::SkillExecution(_) => (
+                StatusCode::BAD_REQUEST,
+                "SKILL_EXECUTION_ERROR",
+                self.to_string(),
+            ),
+            Error::InvalidManifest(_) => (
+                StatusCode::BAD_REQUEST,
+                "INVALID_MANIFEST",
+                self.to_string(),
+            ),
+            Error::Validation(_) => (
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                self.to_string(),
+            ),
+            Error::ResourceLimit(_) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "RESOURCE_LIMIT",
+                self.to_string(),
+            ),
             Error::Timeout(_) => (StatusCode::GATEWAY_TIMEOUT, "TIMEOUT", self.to_string()),
-            Error::Config(_) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, "CONFIG_ERROR", self.to_string())
-            }
-            Error::WasmRuntime(_) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, "WASM_RUNTIME_ERROR", self.to_string())
-            }
+            Error::Config(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "CONFIG_ERROR",
+                self.to_string(),
+            ),
+            Error::WasmRuntime(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "WASM_RUNTIME_ERROR",
+                self.to_string(),
+            ),
             // Management operation errors
             Error::SkillExists(_) => (StatusCode::CONFLICT, "SKILL_EXISTS", self.to_string()),
             Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "INVALID_PATH", self.to_string()),
-            Error::FileTooLarge(_, _) => {
-                (StatusCode::PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", self.to_string())
-            }
-            Error::InvalidFileType(_) => {
-                (StatusCode::UNSUPPORTED_MEDIA_TYPE, "INVALID_FILE_TYPE", self.to_string())
-            }
+            Error::FileTooLarge(_, _) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "FILE_TOO_LARGE",
+                self.to_string(),
+            ),
+            Error::InvalidFileType(_) => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "INVALID_FILE_TYPE",
+                self.to_string(),
+            ),
             Error::Upload(_) => (StatusCode::BAD_REQUEST, "UPLOAD_ERROR", self.to_string()),
             // Registry/tap errors
-            Error::GitHubApi(_) => {
-                (StatusCode::BAD_GATEWAY, "GITHUB_API_ERROR", self.to_string())
-            }
-            Error::RegistryNotFound(_) => {
-                (StatusCode::NOT_FOUND, "REGISTRY_NOT_FOUND", self.to_string())
-            }
-            Error::RegistryExists(_) => {
-                (StatusCode::CONFLICT, "REGISTRY_EXISTS", self.to_string())
-            }
+            Error::GitHubApi(_) => (
+                StatusCode::BAD_GATEWAY,
+                "GITHUB_API_ERROR",
+                self.to_string(),
+            ),
+            Error::RegistryNotFound(_) => (
+                StatusCode::NOT_FOUND,
+                "REGISTRY_NOT_FOUND",
+                self.to_string(),
+            ),
+            Error::RegistryExists(_) => (StatusCode::CONFLICT, "REGISTRY_EXISTS", self.to_string()),
             Error::Http(_) => (StatusCode::BAD_GATEWAY, "HTTP_ERROR", self.to_string()),
-            _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", self.to_string()),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                self.to_string(),
+            ),
         };
 
         let body = Json(ApiError {

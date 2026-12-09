@@ -28,18 +28,17 @@ pub struct ChatPanel {
 impl ChatPanel {
     pub fn new() -> Self {
         Self {
-            messages: vec![
-                ChatMessage {
-                    role: MessageRole::System,
-                    content: "Welcome to KungFu TUI Demo!\n\n\
+            messages: vec![ChatMessage {
+                role: MessageRole::System,
+                content: "Welcome to KungFu TUI Demo!\n\n\
                         This is running in mock mode. Try:\n\
                         - 'Echo hello world' to see skill invocation\n\
                         - 'What skills are available?' to list skills\n\
                         - Press 'i' to start typing, Enter to send\n\
-                        - Press '2' to switch to Skills tab".to_string(),
-                    skill_call: None,
-                }
-            ],
+                        - Press '2' to switch to Skills tab"
+                    .to_string(),
+                skill_call: None,
+            }],
             pending_skill_calls: Vec::new(),
             scroll_offset: 0,
             content_height: 0,
@@ -62,7 +61,11 @@ impl ChatPanel {
     /// Mark a skill call as completed
     pub fn complete_skill_call(&mut self, completed_call: SkillCall) {
         // Find and update the pending call
-        if let Some(call) = self.pending_skill_calls.iter_mut().find(|c| c.skill_name == completed_call.skill_name) {
+        if let Some(call) = self
+            .pending_skill_calls
+            .iter_mut()
+            .find(|c| c.skill_name == completed_call.skill_name)
+        {
             call.result = completed_call.result;
             call.duration_ms = completed_call.duration_ms;
             call.status = completed_call.status;
@@ -113,8 +116,14 @@ impl ChatPanel {
             };
 
             lines.push(Line::from(vec![
-                Span::styled(format!("── {} ", role_text), role_style.add_modifier(Modifier::BOLD)),
-                Span::styled("─".repeat((inner_area.width as usize).saturating_sub(role_text.len() + 4)), Theme::muted()),
+                Span::styled(
+                    format!("── {} ", role_text),
+                    role_style.add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "─".repeat((inner_area.width as usize).saturating_sub(role_text.len() + 4)),
+                    Theme::muted(),
+                ),
             ]));
 
             // Message content
@@ -179,7 +188,10 @@ impl ChatPanel {
                     }
                 }
 
-                lines.push(Line::from(Span::styled("  └────────────────", Theme::skill_call())));
+                lines.push(Line::from(Span::styled(
+                    "  └────────────────",
+                    Theme::skill_call(),
+                )));
             }
         }
 
@@ -217,7 +229,10 @@ impl ChatPanel {
 
             frame.render_stateful_widget(
                 scrollbar,
-                area.inner(ratatui::layout::Margin { vertical: 1, horizontal: 0 }),
+                area.inner(ratatui::layout::Margin {
+                    vertical: 1,
+                    horizontal: 0,
+                }),
                 &mut scrollbar_state,
             );
         }

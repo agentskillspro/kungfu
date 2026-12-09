@@ -126,7 +126,9 @@ pub fn validate_skill_path(path: &str) -> Result<()> {
         "README.md",
     ];
 
-    let is_allowed = allowed_prefixes.iter().any(|prefix| path.starts_with(prefix))
+    let is_allowed = allowed_prefixes
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
         || allowed_root_files.contains(&path);
 
     if !is_allowed {
@@ -177,7 +179,10 @@ pub fn generate_skill_md(
 
     // Escape description if it contains special characters
     if description.contains(':') || description.contains('#') || description.contains('\n') {
-        content.push_str(&format!("description: |\n  {}\n", description.replace('\n', "\n  ")));
+        content.push_str(&format!(
+            "description: |\n  {}\n",
+            description.replace('\n', "\n  ")
+        ));
     } else {
         content.push_str(&format!("description: {}\n", description));
     }

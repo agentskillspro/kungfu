@@ -220,7 +220,8 @@ impl ContainerManager {
                     let skills_json: String = row.get(3)?;
                     let env_vars_json: String = row.get(4)?;
 
-                    let skills: Vec<String> = serde_json::from_str(&skills_json).unwrap_or_default();
+                    let skills: Vec<String> =
+                        serde_json::from_str(&skills_json).unwrap_or_default();
                     let env_vars: HashMap<String, String> =
                         serde_json::from_str(&env_vars_json).unwrap_or_default();
 
@@ -476,7 +477,12 @@ mod tests {
 
         // Write file
         manager
-            .write_file(&container.id, "output.json", b"{\"result\": 42}", Some("application/json"))
+            .write_file(
+                &container.id,
+                "output.json",
+                b"{\"result\": 42}",
+                Some("application/json"),
+            )
             .unwrap();
 
         // List files
@@ -485,7 +491,10 @@ mod tests {
         assert_eq!(files[0].file_path, "output.json");
 
         // Read file
-        let content = manager.read_file(&container.id, "output.json").unwrap().unwrap();
+        let content = manager
+            .read_file(&container.id, "output.json")
+            .unwrap()
+            .unwrap();
         assert_eq!(content, b"{\"result\": 42}");
 
         // Delete file
@@ -528,6 +537,9 @@ mod tests {
 
         // Get and verify
         let fetched = manager.get(&container.id).unwrap().unwrap();
-        assert_eq!(fetched.env_vars.get("API_KEY"), Some(&"secret123".to_string()));
+        assert_eq!(
+            fetched.env_vars.get("API_KEY"),
+            Some(&"secret123".to_string())
+        );
     }
 }

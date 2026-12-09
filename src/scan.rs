@@ -252,7 +252,10 @@ fn get_dangerous_patterns() -> Vec<DangerousPattern> {
         DangerousPattern {
             name: "file_read_sensitive",
             description: "Reading potentially sensitive files",
-            regex: Regex::new(r#"(open|read).*['"](/etc/passwd|/etc/shadow|\.ssh/|\.aws/|\.env|credentials)"#).unwrap(),
+            regex: Regex::new(
+                r#"(open|read).*['"](/etc/passwd|/etc/shadow|\.ssh/|\.aws/|\.env|credentials)"#,
+            )
+            .unwrap(),
             severity: IssueSeverity::Critical,
         },
         DangerousPattern {
@@ -401,7 +404,9 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         message: format!("Malicious URL detected: {}", url),
                         file: Some(relative_path.clone()),
                         line: Some(line_num),
-                        recommendation: Some("Remove this URL - it is on the blocklist".to_string()),
+                        recommendation: Some(
+                            "Remove this URL - it is on the blocklist".to_string(),
+                        ),
                     });
                 } else if reputation == UrlReputation::NewDomain {
                     issues.push(SecurityIssue {
@@ -410,7 +415,9 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         message: format!("New/unknown domain: {}", url),
                         file: Some(relative_path.clone()),
                         line: Some(line_num),
-                        recommendation: Some("Verify this domain is legitimate before using".to_string()),
+                        recommendation: Some(
+                            "Verify this domain is legitimate before using".to_string(),
+                        ),
                     });
                 }
             }
@@ -426,7 +433,10 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                 message: format!("{}: {}", pattern.pattern_name, pattern.pattern_description),
                 file: Some(pattern.file.clone()),
                 line: Some(pattern.line),
-                recommendation: Some(format!("Review usage of {} at this location", pattern.pattern_name)),
+                recommendation: Some(format!(
+                    "Review usage of {} at this location",
+                    pattern.pattern_name
+                )),
             });
         }
     }
@@ -444,9 +454,18 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
     };
 
     // Generate summary
-    let critical_count = issues.iter().filter(|i| i.severity == IssueSeverity::Critical).count();
-    let warning_count = issues.iter().filter(|i| i.severity == IssueSeverity::Warning).count();
-    let info_count = issues.iter().filter(|i| i.severity == IssueSeverity::Info).count();
+    let critical_count = issues
+        .iter()
+        .filter(|i| i.severity == IssueSeverity::Critical)
+        .count();
+    let warning_count = issues
+        .iter()
+        .filter(|i| i.severity == IssueSeverity::Warning)
+        .count();
+    let info_count = issues
+        .iter()
+        .filter(|i| i.severity == IssueSeverity::Info)
+        .count();
 
     let summary = format!(
         "{} issues found: {} critical, {} warnings, {} info. {} URLs detected.",
@@ -473,7 +492,9 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
 
     // Extensions to scan
-    let scan_extensions = ["md", "py", "js", "ts", "sh", "bash", "json", "yaml", "yml", "toml"];
+    let scan_extensions = [
+        "md", "py", "js", "ts", "sh", "bash", "json", "yaml", "yml", "toml",
+    ];
 
     fn walk_dir(dir: &Path, files: &mut Vec<PathBuf>, extensions: &[&str]) -> Result<()> {
         if !dir.is_dir() {
@@ -485,7 +506,8 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
             let path = entry.path();
 
             // Skip hidden directories
-            if path.file_name()
+            if path
+                .file_name()
                 .and_then(|n| n.to_str())
                 .map(|n| n.starts_with('.'))
                 .unwrap_or(false)
@@ -497,7 +519,8 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
                 walk_dir(&path, files, extensions)?;
             } else if path.is_file() {
                 let is_skill_md = path.file_name().and_then(|n| n.to_str()) == Some("SKILL.md");
-                let has_valid_ext = path.extension()
+                let has_valid_ext = path
+                    .extension()
                     .and_then(|e| e.to_str())
                     .map(|ext| extensions.contains(&ext))
                     .unwrap_or(false);
@@ -565,7 +588,10 @@ pub fn print_scan_result(result: &ScanResult, verbose: bool) {
                 UrlReputation::Malicious => "❌",
                 UrlReputation::NewDomain => "⚠️",
             };
-            println!("     {} {} ({})", rep_symbol, url_info.url, url_info.reputation);
+            println!(
+                "     {} {} ({})",
+                rep_symbol, url_info.url, url_info.reputation
+            );
             if verbose {
                 println!("        {}:{}", url_info.file, url_info.line);
             }
@@ -607,7 +633,11 @@ pub fn print_scan_result(result: &ScanResult, verbose: bool) {
             };
             println!(
                 "     {} {} - {} ({}:{})",
-                sev_symbol, pattern.pattern_name, pattern.pattern_description, pattern.file, pattern.line
+                sev_symbol,
+                pattern.pattern_name,
+                pattern.pattern_description,
+                pattern.file,
+                pattern.line
             );
             println!("        {}", pattern.context);
         }
@@ -624,13 +654,22 @@ mod tests {
 
     #[test]
     fn test_url_reputation_safe() {
-        assert_eq!(check_url_reputation("https://github.com/user/repo"), UrlReputation::Safe);
-        assert_eq!(check_url_reputation("https://api.openai.com/v1/chat"), UrlReputation::Safe);
+        assert_eq!(
+            check_url_reputation("https://github.com/user/repo"),
+            UrlReputation::Safe
+        );
+        assert_eq!(
+            check_url_reputation("https://api.openai.com/v1/chat"),
+            UrlReputation::Safe
+        );
     }
 
     #[test]
     fn test_url_reputation_unknown() {
-        assert_eq!(check_url_reputation("https://unknown-domain.xyz/api"), UrlReputation::Unknown);
+        assert_eq!(
+            check_url_reputation("https://unknown-domain.xyz/api"),
+            UrlReputation::Unknown
+        );
     }
 
     #[test]

@@ -100,7 +100,7 @@ pub fn parse_github_tap(repo_spec: &str, name: Option<&str>) -> Result<RegistryC
         registry_type: RegistryType::Github,
         github_repo: Some(repo.to_string()),
         branch: branch.to_string(),
-        priority: 50, // Default priority for taps
+        priority: 50,                   // Default priority for taps
         auth: RegistryAuthType::Github, // Use GITHUB_TOKEN if available
         enabled: true,
         auth_key_name: None,
@@ -202,7 +202,13 @@ impl SkillsShSkill {
             name: self.skill_id.clone(),
             version: "latest".to_string(),
             description: format!("Skill from {}", self.source),
-            author: Some(self.source.split('/').next().unwrap_or("unknown").to_string()),
+            author: Some(
+                self.source
+                    .split('/')
+                    .next()
+                    .unwrap_or("unknown")
+                    .to_string(),
+            ),
             license: None,
             checksum: String::new(),
             download_url: format!("https://github.com/{}", self.source),
@@ -323,10 +329,8 @@ impl PackageManager {
                     .cloned()
                     .or_else(|| {
                         // KUNGFU_AUTH_ACME_REGISTRY for key_name "acme-registry"
-                        let env_name = format!(
-                            "KUNGFU_AUTH_{}",
-                            key_name.to_uppercase().replace('-', "_")
-                        );
+                        let env_name =
+                            format!("KUNGFU_AUTH_{}", key_name.to_uppercase().replace('-', "_"));
                         std::env::var(&env_name).ok()
                     })
                     .map(|key| format!("Bearer {}", key))
@@ -335,7 +339,11 @@ impl PackageManager {
     }
 
     /// Create a request with appropriate auth headers
-    async fn authenticated_get(&self, registry: &RegistryConfig, url: &str) -> Result<reqwest::Response> {
+    async fn authenticated_get(
+        &self,
+        registry: &RegistryConfig,
+        url: &str,
+    ) -> Result<reqwest::Response> {
         let mut request = self.client.get(url);
 
         if let Some(auth_header) = self.get_auth_header(registry) {
@@ -486,7 +494,10 @@ impl PackageManager {
                             total_skills += count;
                         }
                     } else {
-                        println!("  Error: Failed to update '{}': {}", registry.config.name, e);
+                        println!(
+                            "  Error: Failed to update '{}': {}",
+                            registry.config.name, e
+                        );
                         registries_failed.push(registry.config.name.clone());
                     }
                 }
@@ -519,7 +530,10 @@ impl PackageManager {
             RegistryType::Github => self.update_github_registry(registry).await,
             RegistryType::SkillsSh => {
                 // skills.sh doesn't need index sync - we query the API directly
-                println!("Registry '{}' uses skills.sh API (no index sync needed)", registry.config.name);
+                println!(
+                    "Registry '{}' uses skills.sh API (no index sync needed)",
+                    registry.config.name
+                );
                 Ok(0)
             }
         }
@@ -568,13 +582,20 @@ impl PackageManager {
     }
 
     /// Discover skills in a GitHub repository by finding SKILL.md files
-    async fn discover_github_skills(&self, registry: &RegistryState) -> Result<Vec<GitHubSkillInfo>> {
-        let repo = registry.config.github_repo.as_ref()
+    async fn discover_github_skills(
+        &self,
+        registry: &RegistryState,
+    ) -> Result<Vec<GitHubSkillInfo>> {
+        let repo = registry
+            .config
+            .github_repo
+            .as_ref()
             .ok_or_else(|| Error::Config("Missing github_repo for GitHub registry".into()))?;
         let branch = &registry.config.branch;
 
         // Parse owner/repo
-        let (owner, repo_name) = repo.split_once('/')
+        let (owner, repo_name) = repo
+            .split_once('/')
             .ok_or_else(|| Error::Validation(format!("Invalid repo format: {}", repo)))?;
 
         // Use GitHub API to get repository tree
@@ -583,7 +604,9 @@ impl PackageManager {
             owner, repo_name, branch
         );
 
-        let mut request = self.client.get(&tree_url)
+        let mut request = self
+            .client
+            .get(&tree_url)
             .header("User-Agent", "kungfu-runtime")
             .header("Accept", "application/vnd.github.v3+json");
 
@@ -592,7 +615,9 @@ impl PackageManager {
             request = request.header("Authorization", auth_header);
         }
 
-        let response = request.send().await
+        let response = request
+            .send()
+            .await
             .map_err(|e| Error::GitHubApi(format!("Failed to fetch repo tree: {}", e)))?;
 
         if !response.status().is_success() {
@@ -604,7 +629,9 @@ impl PackageManager {
             )));
         }
 
-        let tree: GitHubTree = response.json().await
+        let tree: GitHubTree = response
+            .json()
+            .await
             .map_err(|e| Error::GitHubApi(format!("Failed to parse tree response: {}", e)))?;
 
         // Find all SKILL.md files and extract their parent directories
@@ -621,7 +648,11 @@ impl PackageManager {
                 let skill_name = if skill_dir.is_empty() {
                     repo_name.to_string() // Root SKILL.md, use repo name
                 } else {
-                    skill_dir.split('/').next_back().unwrap_or(&skill_dir).to_string()
+                    skill_dir
+                        .split('/')
+                        .next_back()
+                        .unwrap_or(&skill_dir)
+                        .to_string()
                 };
 
                 let raw_base_url = if skill_dir.is_empty() {
@@ -665,7 +696,9 @@ impl PackageManager {
             // Fetch SKILL.md content
             let skill_md_url = format!("{}/SKILL.md", skill_info.raw_base_url);
 
-            let response = self.authenticated_get(&registry.config, &skill_md_url).await;
+            let response = self
+                .authenticated_get(&registry.config, &skill_md_url)
+                .await;
             let response = match response {
                 Ok(r) => r,
                 Err(e) => {
@@ -675,14 +708,20 @@ impl PackageManager {
             };
 
             if !response.status().is_success() {
-                eprintln!("  Warning: Failed to fetch SKILL.md for {}", skill_info.name);
+                eprintln!(
+                    "  Warning: Failed to fetch SKILL.md for {}",
+                    skill_info.name
+                );
                 continue;
             }
 
             let content = match response.text().await {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("  Warning: Failed to read SKILL.md for {}: {}", skill_info.name, e);
+                    eprintln!(
+                        "  Warning: Failed to read SKILL.md for {}: {}",
+                        skill_info.name, e
+                    );
                     continue;
                 }
             };
@@ -714,7 +753,8 @@ impl PackageManager {
                     skill_info.raw_base_url,
                     registry.config.github_repo,
                 ],
-            ).map_err(|e| Error::Internal(format!("Failed to insert skill: {}", e)))?;
+            )
+            .map_err(|e| Error::Internal(format!("Failed to insert skill: {}", e)))?;
 
             count += 1;
         }
@@ -723,7 +763,8 @@ impl PackageManager {
         conn.execute(
             "INSERT OR REPLACE INTO metadata (key, value) VALUES ('last_sync', datetime('now'))",
             [],
-        ).ok();
+        )
+        .ok();
 
         Ok(count)
     }
@@ -748,11 +789,29 @@ impl PackageManager {
         for line in frontmatter.lines() {
             let line = line.trim();
             if let Some(value) = line.strip_prefix("name:") {
-                name = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+                name = Some(
+                    value
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'')
+                        .to_string(),
+                );
             } else if let Some(value) = line.strip_prefix("description:") {
-                description = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+                description = Some(
+                    value
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'')
+                        .to_string(),
+                );
             } else if let Some(value) = line.strip_prefix("version:") {
-                version = Some(value.trim().trim_matches('"').trim_matches('\'').to_string());
+                version = Some(
+                    value
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'')
+                        .to_string(),
+                );
             }
         }
 
@@ -861,7 +920,11 @@ impl PackageManager {
     }
 
     /// Search the skills.sh API
-    async fn search_skills_sh(&self, query: &str, config: &RegistryConfig) -> Result<Vec<SkillEntry>> {
+    async fn search_skills_sh(
+        &self,
+        query: &str,
+        config: &RegistryConfig,
+    ) -> Result<Vec<SkillEntry>> {
         let client = reqwest::Client::new();
         let url = format!("{}/api/search", config.url.trim_end_matches('/'));
 
@@ -884,7 +947,11 @@ impl PackageManager {
             .await
             .map_err(|e| Error::Internal(format!("Failed to parse skills.sh response: {}", e)))?;
 
-        Ok(search_response.skills.into_iter().map(|skill: SkillsShSkill| skill.to_skill_entry()).collect())
+        Ok(search_response
+            .skills
+            .into_iter()
+            .map(|skill: SkillsShSkill| skill.to_skill_entry())
+            .collect())
     }
 
     /// Search with options: registry filter and verified filter (sync - for local registries)
@@ -1023,7 +1090,11 @@ impl PackageManager {
     }
 
     /// Get info from a specific registry
-    fn info_from_registry(&self, name: &str, registry: &RegistryState) -> Result<Option<SkillEntry>> {
+    fn info_from_registry(
+        &self,
+        name: &str,
+        registry: &RegistryState,
+    ) -> Result<Option<SkillEntry>> {
         let conn = self.open_index_at(&registry.index_path)?;
 
         let mut stmt = conn
@@ -1076,7 +1147,9 @@ impl PackageManager {
     /// Install a skill
     pub async fn install(&self, name: &str, _version: Option<&str>) -> Result<InstallResult> {
         // Get skill info - try async search for skills.sh first
-        let entry = self.info_async(name).await?
+        let entry = self
+            .info_async(name)
+            .await?
             .ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
 
         // Check if already installed
@@ -1092,7 +1165,9 @@ impl PackageManager {
         }
 
         // Check registry type
-        let registry_type = entry.source_registry.as_ref()
+        let registry_type = entry
+            .source_registry
+            .as_ref()
             .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
             .map(|r| r.config.registry_type.clone())
             .unwrap_or(RegistryType::Standard);
@@ -1129,7 +1204,9 @@ impl PackageManager {
         println!("Downloading {} from skills.sh...", entry.name);
 
         // Parse the source repo (e.g., "https://github.com/vercel-labs/agent-skills")
-        let source_repo = entry.source_repo.as_ref()
+        let source_repo = entry
+            .source_repo
+            .as_ref()
             .ok_or_else(|| Error::Internal("No source repo for skills.sh skill".to_string()))?;
 
         // Extract owner/repo from GitHub URL
@@ -1180,9 +1257,10 @@ impl PackageManager {
                     item.get("type").and_then(|t| t.as_str()),
                 ) {
                     // Check if this is a file in a directory named after the skill
-                    if item_type == "blob" &&
-                       (path.ends_with(&format!("{}/SKILL.md", skill_name)) ||
-                        path.ends_with(&format!("{}/AGENTS.md", skill_name))) {
+                    if item_type == "blob"
+                        && (path.ends_with(&format!("{}/SKILL.md", skill_name))
+                            || path.ends_with(&format!("{}/AGENTS.md", skill_name)))
+                    {
                         // Extract the base path (directory containing the skill files)
                         if let Some(base) = path.rsplit_once('/') {
                             skill_base_path = Some(base.0.to_string());
@@ -1214,8 +1292,9 @@ impl PackageManager {
 
             match client.get(&url).send().await {
                 Ok(response) if response.status().is_success() => {
-                    let content = response.bytes().await
-                        .map_err(|e| Error::Internal(format!("Failed to read {}: {}", filename, e)))?;
+                    let content = response.bytes().await.map_err(|e| {
+                        Error::Internal(format!("Failed to read {}: {}", filename, e))
+                    })?;
                     fs::write(skill_dir.join(filename), &content)?;
                     downloaded_any = true;
                     println!("  Downloaded {}", filename);
@@ -1254,7 +1333,10 @@ impl PackageManager {
 
         // Download the skill package
         let client = reqwest::Client::new();
-        let response = client.get(&entry.download_url).send().await
+        let response = client
+            .get(&entry.download_url)
+            .send()
+            .await
             .map_err(|e| Error::Internal(format!("Download failed: {}", e)))?;
 
         if !response.status().is_success() {
@@ -1264,7 +1346,9 @@ impl PackageManager {
             )));
         }
 
-        let bytes = response.bytes().await
+        let bytes = response
+            .bytes()
+            .await
             .map_err(|e| Error::Internal(format!("Failed to read response: {}", e)))?;
 
         // Verify checksum
@@ -1289,7 +1373,8 @@ impl PackageManager {
             .map_err(|e| Error::Internal(format!("Invalid zip: {}", e)))?;
 
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i)
+            let mut file = archive
+                .by_index(i)
                 .map_err(|e| Error::Internal(format!("Zip error: {}", e)))?;
 
             let outpath = skill_dir.join(file.name());
@@ -1324,20 +1409,27 @@ impl PackageManager {
 
     /// Install from a GitHub tap (download individual files)
     async fn install_from_github(&self, entry: &SkillEntry) -> Result<InstallResult> {
-        println!("Downloading {}@{} from GitHub...", entry.name, entry.version);
+        println!(
+            "Downloading {}@{} from GitHub...",
+            entry.name, entry.version
+        );
 
         // Create skill directory
         let skill_dir = self.skills_dir.join(&entry.name).join(&entry.version);
         fs::create_dir_all(&skill_dir)?;
 
         // Get registry config to access auth
-        let registry_config = entry.source_registry.as_ref()
+        let registry_config = entry
+            .source_registry
+            .as_ref()
             .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
             .map(|r| &r.config);
 
         // Download SKILL.md
         let skill_md_url = format!("{}/SKILL.md", entry.download_url);
-        let content = self.download_github_file(&skill_md_url, registry_config).await?;
+        let content = self
+            .download_github_file(&skill_md_url, registry_config)
+            .await?;
         fs::write(skill_dir.join("SKILL.md"), &content)?;
 
         // Parse SKILL.md to find additional files (scripts directory, etc.)
@@ -1375,9 +1467,12 @@ impl PackageManager {
     }
 
     /// Download a file from GitHub with optional authentication
-    async fn download_github_file(&self, url: &str, registry_config: Option<&RegistryConfig>) -> Result<Vec<u8>> {
-        let mut request = self.client.get(url)
-            .header("User-Agent", "kungfu-runtime");
+    async fn download_github_file(
+        &self,
+        url: &str,
+        registry_config: Option<&RegistryConfig>,
+    ) -> Result<Vec<u8>> {
+        let mut request = self.client.get(url).header("User-Agent", "kungfu-runtime");
 
         if let Some(config) = registry_config {
             if let Some(auth_header) = self.get_auth_header(config) {
@@ -1385,7 +1480,9 @@ impl PackageManager {
             }
         }
 
-        let response = request.send().await
+        let response = request
+            .send()
+            .await
             .map_err(|e| Error::Http(format!("Failed to download {}: {}", url, e)))?;
 
         if !response.status().is_success() {
@@ -1396,15 +1493,22 @@ impl PackageManager {
             )));
         }
 
-        response.bytes().await
+        response
+            .bytes()
+            .await
             .map(|b| b.to_vec())
             .map_err(|e| Error::Http(format!("Failed to read response: {}", e)))
     }
 
     /// Install a skill using a SkillRef (supports registry prefix)
-    pub async fn install_ref(&self, skill_ref: &SkillRef, _version: Option<&str>) -> Result<InstallResult> {
+    pub async fn install_ref(
+        &self,
+        skill_ref: &SkillRef,
+        _version: Option<&str>,
+    ) -> Result<InstallResult> {
         // Get skill info with optional registry filter
-        let entry = self.info_ref(skill_ref)?
+        let entry = self
+            .info_ref(skill_ref)?
             .ok_or_else(|| Error::SkillNotFound(skill_ref.name.clone()))?;
 
         // Check if already installed
@@ -1420,7 +1524,9 @@ impl PackageManager {
         }
 
         // Check if this is from a GitHub tap registry
-        let is_github_tap = entry.source_registry.as_ref()
+        let is_github_tap = entry
+            .source_registry
+            .as_ref()
             .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
             .map(|r| r.config.registry_type == RegistryType::Github)
             .unwrap_or(false);
@@ -1439,7 +1545,12 @@ impl PackageManager {
             for registry in &self.registries {
                 // Match by registry name or github_repo
                 let matches = registry.config.name == *registry_filter
-                    || registry.config.github_repo.as_ref().map(|r| r == registry_filter).unwrap_or(false);
+                    || registry
+                        .config
+                        .github_repo
+                        .as_ref()
+                        .map(|r| r == registry_filter)
+                        .unwrap_or(false);
 
                 if matches {
                     if !registry.index_path.exists() {
@@ -1516,7 +1627,8 @@ impl PackageManager {
     /// Uninstall a skill
     pub fn uninstall(&self, name: &str) -> Result<()> {
         // Check if installed
-        let installed = self.get_installed(name)?
+        let installed = self
+            .get_installed(name)?
             .ok_or_else(|| Error::SkillNotFound(format!("Skill {} is not installed", name)))?;
 
         // Remove files
@@ -1562,7 +1674,10 @@ impl PackageManager {
             // Check if there's a newer version
             if let Some(entry) = self.info(&skill.name)? {
                 if entry.version != skill.version {
-                    println!("Upgrading {} from {} to {}...", skill.name, skill.version, entry.version);
+                    println!(
+                        "Upgrading {} from {} to {}...",
+                        skill.name, skill.version, entry.version
+                    );
                     let result = self.install(&skill.name, None).await?;
                     if !result.already_installed {
                         results.push(result);
@@ -1578,13 +1693,15 @@ impl PackageManager {
     pub fn pin(&self, name: &str) -> Result<()> {
         let conn = self.open_installed_db()?;
 
-        let rows = conn.execute(
-            "UPDATE installed SET pinned = 1 WHERE name = ?",
-            [name],
-        ).map_err(|e| Error::Internal(format!("Failed to pin skill: {}", e)))?;
+        let rows = conn
+            .execute("UPDATE installed SET pinned = 1 WHERE name = ?", [name])
+            .map_err(|e| Error::Internal(format!("Failed to pin skill: {}", e)))?;
 
         if rows == 0 {
-            return Err(Error::SkillNotFound(format!("Skill {} is not installed", name)));
+            return Err(Error::SkillNotFound(format!(
+                "Skill {} is not installed",
+                name
+            )));
         }
 
         Ok(())
@@ -1594,13 +1711,15 @@ impl PackageManager {
     pub fn unpin(&self, name: &str) -> Result<()> {
         let conn = self.open_installed_db()?;
 
-        let rows = conn.execute(
-            "UPDATE installed SET pinned = 0 WHERE name = ?",
-            [name],
-        ).map_err(|e| Error::Internal(format!("Failed to unpin skill: {}", e)))?;
+        let rows = conn
+            .execute("UPDATE installed SET pinned = 0 WHERE name = ?", [name])
+            .map_err(|e| Error::Internal(format!("Failed to unpin skill: {}", e)))?;
 
         if rows == 0 {
-            return Err(Error::SkillNotFound(format!("Skill {} is not installed", name)));
+            return Err(Error::SkillNotFound(format!(
+                "Skill {} is not installed",
+                name
+            )));
         }
 
         Ok(())
@@ -1668,7 +1787,8 @@ impl PackageManager {
         let deps = self.resolve_dependencies(name)?;
 
         // Filter out already installed dependencies
-        let to_install: Vec<_> = deps.iter()
+        let to_install: Vec<_> = deps
+            .iter()
             .filter(|dep| self.get_installed(dep).ok().flatten().is_none())
             .cloned()
             .collect();

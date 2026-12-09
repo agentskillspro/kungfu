@@ -91,24 +91,26 @@ impl SkillExecutor {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3),  // Skill name
-                Constraint::Length(8),  // Input area
-                Constraint::Min(5),     // Output area
+                Constraint::Length(3), // Skill name
+                Constraint::Length(8), // Input area
+                Constraint::Min(5),    // Output area
             ])
             .split(area);
 
         // Skill header
         let header_block = Block::default()
             .borders(Borders::ALL)
-            .border_style(if focused { Theme::border_focused() } else { Theme::border() })
+            .border_style(if focused {
+                Theme::border_focused()
+            } else {
+                Theme::border()
+            })
             .title(" Execute Skill ");
 
-        let header_text = vec![
-            Line::from(vec![
-                Span::styled(&skill.name, Theme::highlight().add_modifier(Modifier::BOLD)),
-                Span::styled(format!(" v{}", skill.version), Theme::muted()),
-            ]),
-        ];
+        let header_text = vec![Line::from(vec![
+            Span::styled(&skill.name, Theme::highlight().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" v{}", skill.version), Theme::muted()),
+        ])];
 
         let header = Paragraph::new(header_text).block(header_block);
         frame.render_widget(header, chunks[0]);
@@ -116,7 +118,11 @@ impl SkillExecutor {
         // Input area
         let input_block = Block::default()
             .borders(Borders::ALL)
-            .border_style(if focused { Theme::border_focused() } else { Theme::border() })
+            .border_style(if focused {
+                Theme::border_focused()
+            } else {
+                Theme::border()
+            })
             .title(" JSON Input (Enter to execute) ");
 
         self.input.set_block(input_block);
@@ -136,8 +142,8 @@ impl SkillExecutor {
         } else {
             match &self.result {
                 Some(ExecutionResult::Success(value)) => {
-                    let json_str = serde_json::to_string_pretty(value)
-                        .unwrap_or_else(|_| value.to_string());
+                    let json_str =
+                        serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
 
                     let mut lines = vec![Line::from("")];
                     for line in json_str.lines() {
@@ -151,10 +157,7 @@ impl SkillExecutor {
                 Some(ExecutionResult::Error(err)) => {
                     vec![
                         Line::from(""),
-                        Line::from(Span::styled(
-                            format!("  Error: {}", err),
-                            Theme::error(),
-                        )),
+                        Line::from(Span::styled(format!("  Error: {}", err), Theme::error())),
                     ]
                 }
                 None => {

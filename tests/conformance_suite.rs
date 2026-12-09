@@ -83,9 +83,7 @@ impl TestServer {
         let release_binary = std::env::current_dir()
             .unwrap()
             .join("target/release/kungfu");
-        let debug_binary = std::env::current_dir()
-            .unwrap()
-            .join("target/debug/kungfu");
+        let debug_binary = std::env::current_dir().unwrap().join("target/debug/kungfu");
 
         let binary = if release_binary.exists() {
             release_binary
@@ -242,10 +240,7 @@ mod list_skills_endpoint {
 
         // Check each skill has required metadata fields
         for skill in &skills {
-            assert!(
-                skill.get("name").is_some(),
-                "Skill must have 'name' field"
-            );
+            assert!(skill.get("name").is_some(), "Skill must have 'name' field");
             assert!(
                 skill.get("description").is_some(),
                 "Skill must have 'description' field"
@@ -368,7 +363,10 @@ mod execute_endpoint {
 
         let json: serde_json::Value = resp.json().await.unwrap();
 
-        assert_eq!(json["output"]["echo"], test_message, "Echo should match input");
+        assert_eq!(
+            json["output"]["echo"], test_message,
+            "Echo should match input"
+        );
         assert_eq!(
             json["output"]["length"],
             test_message.len(),

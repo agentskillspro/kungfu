@@ -35,12 +35,10 @@ fn serve_asset(path: &str) -> Response {
     if let Some(content) = WebUiAssets::get(path) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
 
-        let mut response = Response::builder()
-            .status(StatusCode::OK)
-            .header(
-                header::CONTENT_TYPE,
-                HeaderValue::from_str(mime.as_ref()).unwrap(),
-            );
+        let mut response = Response::builder().status(StatusCode::OK).header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(mime.as_ref()).unwrap(),
+        );
 
         // Add cache headers for static assets
         if path.contains("/assets/") {
@@ -49,10 +47,7 @@ fn serve_asset(path: &str) -> Response {
                 HeaderValue::from_static("public, max-age=31536000, immutable"),
             );
         } else {
-            response = response.header(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache"),
-            );
+            response = response.header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         }
 
         return response

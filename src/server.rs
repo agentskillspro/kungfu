@@ -1,5 +1,7 @@
 //! HTTP server with REST API for skill operations
 
+#[cfg(feature = "embedded-ui")]
+use crate::embedded_ui::{has_embedded_ui, serve_embedded_ui};
 use axum::{
     extract::{Path, Query, Request, State},
     http::StatusCode,
@@ -13,30 +15,28 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
+use tokio::signal;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_governor::GovernorLayer;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
-#[cfg(feature = "embedded-ui")]
-use crate::embedded_ui::{serve_embedded_ui, has_embedded_ui};
-use tokio::signal;
 use tracing::{info, warn};
 
 // Metrics handle for Prometheus endpoint
 static METRICS_HANDLE: std::sync::OnceLock<metrics_exporter_prometheus::PrometheusHandle> =
     std::sync::OnceLock::new();
 
-use crate::agents::{AgentManager, AgentInfo, DiscoveredSkill, create_custom_agent};
-use crate::audit::{AuditLogger, AuditEvent, ServerAuditEntry, generate_request_id};
+use crate::agents::{create_custom_agent, AgentInfo, AgentManager, DiscoveredSkill};
+use crate::audit::{generate_request_id, AuditEvent, AuditLogger, ServerAuditEntry};
 use crate::config::{Config, ResourceLimits};
 use crate::container::ContainerManager;
 use crate::error::{Error, Result};
-use crate::pkgmgr::{PackageManager, InstalledSkill, SkillEntry};
+use crate::pkgmgr::{InstalledSkill, PackageManager, SkillEntry};
 use crate::registry::SkillRegistry;
 use crate::runtime::WasmRuntime;
 use crate::scan::scan_skill as security_scan_skill;
-use crate::scan_store::{ScanStore, StoredScanResult, ScanSummary};
+use crate::scan_store::{ScanStore, ScanSummary, StoredScanResult};
 use crate::skill::{ExecuteRequest, ExecuteResult, SkillMetadata};
 use crate::version::{SkillVersion, VersionManager};
 
@@ -160,10 +160,7 @@ async fn api_key_auth(
 /// Create a router for testing
 #[cfg(any(test, feature = "test-utils"))]
 #[allow(dead_code)]
-pub fn create_test_router(
-    skills_dir: PathBuf,
-    config: Config,
-) -> Result<Router> {
+pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router> {
     let registry = SkillRegistry::new(skills_dir)?;
     let runtime = WasmRuntime::new(config.runtime.cache_size)?;
 
@@ -171,10 +168,10 @@ pub fn create_test_router(
         registry,
         runtime,
         config: config.clone(),
-        api_key: None,     // No auth in tests
-        audit: None,       // No audit in tests
-        versions: None,    // No versioning in tests
-        containers: None,  // No containers in tests
+        api_key: None,    // No auth in tests
+        audit: None,      // No audit in tests
+        versions: None,   // No versioning in tests
+        containers: None, // No containers in tests
         agents: parking_lot::RwLock::new(AgentManager::new(config.agents.clone())),
         pkgmgr: parking_lot::RwLock::new(PackageManager::from_config(&config).ok()),
         scan_store: None,
@@ -338,7 +335,10 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/skills/:name/versions", get(list_skill_versions))
         .route("/skills/:name/versions", post(create_skill_version))
         .route("/skills/:name/versions/:version", get(get_skill_version))
-        .route("/skills/:name/versions/:version", delete(delete_skill_version))
+        .route(
+            "/skills/:name/versions/:version",
+            delete(delete_skill_version),
+        )
         // Container management routes
         .route("/containers/:id", get(get_container))
         .route("/containers/:id", delete(delete_container))
@@ -358,7 +358,10 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/packages/:name/pin", post(pin_package))
         .route("/packages/:name/unpin", post(unpin_package))
         .route("/packages/upgrade", post(upgrade_packages))
-        .route("/packages/:name/dependencies", get(get_package_dependencies))
+        .route(
+            "/packages/:name/dependencies",
+            get(get_package_dependencies),
+        )
         // Registry management routes
         .route("/registries", get(list_registries))
         .route("/registries", post(add_registry_endpoint))
@@ -651,14 +654,26 @@ async fn skills_prompt_xml(
 
     for metadata in &skills {
         xml.push_str("  <skill>\n");
-        xml.push_str(&format!("    <name>{}</name>\n", escape_xml(&metadata.name)));
-        xml.push_str(&format!("    <description>{}</description>\n", escape_xml(&metadata.description)));
+        xml.push_str(&format!(
+            "    <name>{}</name>\n",
+            escape_xml(&metadata.name)
+        ));
+        xml.push_str(&format!(
+            "    <description>{}</description>\n",
+            escape_xml(&metadata.description)
+        ));
 
         // Include location if requested and skill is loaded
         if params.include_location {
-            if let Some(loaded) = loaded_skills.iter().find(|s| s.manifest.name == metadata.name) {
+            if let Some(loaded) = loaded_skills
+                .iter()
+                .find(|s| s.manifest.name == metadata.name)
+            {
                 let location = loaded.path.join("SKILL.md");
-                xml.push_str(&format!("    <location>{}</location>\n", escape_xml(&location.display().to_string())));
+                xml.push_str(&format!(
+                    "    <location>{}</location>\n",
+                    escape_xml(&location.display().to_string())
+                ));
             }
         }
 
@@ -671,7 +686,8 @@ async fn skills_prompt_xml(
         StatusCode::OK,
         [("Content-Type", "application/xml; charset=utf-8")],
         xml,
-    ).into_response()
+    )
+        .into_response()
 }
 
 /// Escape special XML characters
@@ -719,30 +735,40 @@ async fn execute_skill(
 
     // Check policy
     if !state.config.policy.allow_all
-        && !state.config.policy.allowed_skills.contains(&request.skill_name) {
-            // Log policy denied
-            if let Some(ref audit) = state.audit {
-                let entry = ServerAuditEntry {
-                    timestamp: chrono::Utc::now(),
-                    request_id,
-                    skill_name: request.skill_name.clone(),
-                    skill_version: Some("1.0.0".to_string()),
-                    event: AuditEvent::PolicyDenied,
-                    duration_ms: Some(start_time.elapsed().as_millis() as u64),
-                    fuel_consumed: None,
-                    success: false,
-                    error: Some("Skill not in allowed list".to_string()),
-                    client_id: None,
-                };
-                audit.log(&entry);
-            }
-            return Err(Error::Validation(format!(
-                "Skill '{}' is not in allowed list",
-                request.skill_name
-            )));
+        && !state
+            .config
+            .policy
+            .allowed_skills
+            .contains(&request.skill_name)
+    {
+        // Log policy denied
+        if let Some(ref audit) = state.audit {
+            let entry = ServerAuditEntry {
+                timestamp: chrono::Utc::now(),
+                request_id,
+                skill_name: request.skill_name.clone(),
+                skill_version: Some("1.0.0".to_string()),
+                event: AuditEvent::PolicyDenied,
+                duration_ms: Some(start_time.elapsed().as_millis() as u64),
+                fuel_consumed: None,
+                success: false,
+                error: Some("Skill not in allowed list".to_string()),
+                client_id: None,
+            };
+            audit.log(&entry);
         }
+        return Err(Error::Validation(format!(
+            "Skill '{}' is not in allowed list",
+            request.skill_name
+        )));
+    }
 
-    if state.config.policy.denied_skills.contains(&request.skill_name) {
+    if state
+        .config
+        .policy
+        .denied_skills
+        .contains(&request.skill_name)
+    {
         // Log policy denied
         if let Some(ref audit) = state.audit {
             let entry = ServerAuditEntry {
@@ -963,9 +989,7 @@ async fn execute_script(
 
     // Check for path traversal
     if request.script.contains("..") {
-        return Err(Error::Validation(
-            "Path traversal not allowed".to_string(),
-        ));
+        return Err(Error::Validation("Path traversal not allowed".to_string()));
     }
 
     // Build full script path
@@ -1021,9 +1045,9 @@ async fn execute_script(
     }
 
     // Spawn the process
-    let mut child = cmd.spawn().map_err(|e| {
-        Error::SkillExecution(format!("Failed to execute script: {}", e))
-    })?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Error::SkillExecution(format!("Failed to execute script: {}", e)))?;
 
     // Write stdin if provided
     if !request.stdin.is_empty() {
@@ -1033,9 +1057,7 @@ async fn execute_script(
     }
 
     // Wait for completion with timeout
-    let timeout = std::time::Duration::from_millis(
-        state.config.runtime.timeout_ms,
-    );
+    let timeout = std::time::Duration::from_millis(state.config.runtime.timeout_ms);
 
     let output = match wait_for_child(&mut child, timeout) {
         Ok(output) => output,
@@ -1081,17 +1103,25 @@ fn wait_for_child(
     loop {
         match child.try_wait()? {
             Some(status) => {
-                let stdout = child.stdout.take().map(|mut s| {
-                    let mut buf = Vec::new();
-                    let _ = s.read_to_end(&mut buf);
-                    buf
-                }).unwrap_or_default();
+                let stdout = child
+                    .stdout
+                    .take()
+                    .map(|mut s| {
+                        let mut buf = Vec::new();
+                        let _ = s.read_to_end(&mut buf);
+                        buf
+                    })
+                    .unwrap_or_default();
 
-                let stderr = child.stderr.take().map(|mut s| {
-                    let mut buf = Vec::new();
-                    let _ = s.read_to_end(&mut buf);
-                    buf
-                }).unwrap_or_default();
+                let stderr = child
+                    .stderr
+                    .take()
+                    .map(|mut s| {
+                        let mut buf = Vec::new();
+                        let _ = s.read_to_end(&mut buf);
+                        buf
+                    })
+                    .unwrap_or_default();
 
                 return Ok(std::process::Output {
                     status,
@@ -1113,9 +1143,7 @@ fn wait_for_child(
 }
 
 /// POST /v1/skills/validate - Validate a skill manifest
-async fn validate_skill(
-    Json(request): Json<ValidateRequest>,
-) -> Json<ValidateResponse> {
+async fn validate_skill(Json(request): Json<ValidateRequest>) -> Json<ValidateResponse> {
     use crate::skill::parse_frontmatter;
 
     let mut errors = Vec::new();
@@ -1710,9 +1738,9 @@ async fn get_container(
         .as_ref()
         .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
 
-    let container = cm.get(&id)?.ok_or_else(|| {
-        Error::Validation(format!("Container '{}' not found or expired", id))
-    })?;
+    let container = cm
+        .get(&id)?
+        .ok_or_else(|| Error::Validation(format!("Container '{}' not found or expired", id)))?;
 
     Ok(Json(ContainerInfoResponse {
         id: container.id,
@@ -1767,9 +1795,8 @@ async fn list_container_files(
         .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
 
     // Verify container exists
-    cm.get(&id)?.ok_or_else(|| {
-        Error::Validation(format!("Container '{}' not found or expired", id))
-    })?;
+    cm.get(&id)?
+        .ok_or_else(|| Error::Validation(format!("Container '{}' not found or expired", id)))?;
 
     let files = cm.list_files(&id)?;
 
@@ -1799,9 +1826,8 @@ async fn get_container_file(
         .ok_or_else(|| Error::Internal("Container management not available".to_string()))?;
 
     // Verify container exists
-    cm.get(&id)?.ok_or_else(|| {
-        Error::Validation(format!("Container '{}' not found or expired", id))
-    })?;
+    cm.get(&id)?
+        .ok_or_else(|| Error::Validation(format!("Container '{}' not found or expired", id)))?;
 
     let content = cm.read_file(&id, &path)?.ok_or_else(|| {
         Error::Validation(format!("File '{}' not found in container '{}'", path, id))
@@ -1870,7 +1896,9 @@ async fn add_agent(
         )
     })?;
 
-    Ok(Json(serde_json::json!({ "success": true, "name": req.name })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "name": req.name }),
+    ))
 }
 
 /// Remove an agent directory
@@ -1944,7 +1972,9 @@ async fn list_installed_packages(
         )
     })?;
 
-    Ok(Json(InstalledPackagesResponse { packages: installed }))
+    Ok(Json(InstalledPackagesResponse {
+        packages: installed,
+    }))
 }
 
 #[derive(Serialize)]
@@ -2030,12 +2060,15 @@ async fn install_package(
             )
         })?
     } else {
-        pkgmgr.install(&req.name, req.version.as_deref()).await.map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-        })?
+        pkgmgr
+            .install(&req.name, req.version.as_deref())
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e.to_string() })),
+                )
+            })?
     };
 
     // Optionally scan after install
@@ -2098,15 +2131,18 @@ async fn list_registries(
         )
     })?;
 
-    let registries: Vec<_> = pkgmgr.list_registries()
+    let registries: Vec<_> = pkgmgr
+        .list_registries()
         .iter()
-        .map(|r| serde_json::json!({
-            "name": r.name,
-            "url": r.url,
-            "priority": r.priority,
-            "enabled": r.enabled,
-            "registry_type": format!("{:?}", r.registry_type).to_lowercase()
-        }))
+        .map(|r| {
+            serde_json::json!({
+                "name": r.name,
+                "url": r.url,
+                "priority": r.priority,
+                "enabled": r.enabled,
+                "registry_type": format!("{:?}", r.registry_type).to_lowercase()
+            })
+        })
         .collect();
 
     Ok(Json(RegistriesResponse { registries }))
@@ -2131,15 +2167,21 @@ struct AddRegistryRequest {
     priority: u32,
 }
 
-fn default_registry_type() -> String { "standard".to_string() }
-fn default_branch() -> String { "main".to_string() }
-fn default_priority() -> u32 { 50 }
+fn default_registry_type() -> String {
+    "standard".to_string()
+}
+fn default_branch() -> String {
+    "main".to_string()
+}
+fn default_priority() -> u32 {
+    50
+}
 
 async fn add_registry_endpoint(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AddRegistryRequest>,
 ) -> std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    use crate::config::{RegistryConfig, RegistryType, RegistryAuthType};
+    use crate::config::{RegistryAuthType, RegistryConfig, RegistryType};
 
     let registry_type = match req.registry_type.as_str() {
         "github" => RegistryType::Github,
@@ -2178,7 +2220,9 @@ async fn add_registry_endpoint(
         )
     })?;
 
-    Ok(Json(serde_json::json!({ "success": true, "name": req.name })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "name": req.name }),
+    ))
 }
 
 /// Remove a registry
@@ -2223,7 +2267,9 @@ async fn update_single_registry(
         )
     })?;
 
-    Ok(Json(serde_json::json!({ "success": true, "skills_count": count })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "skills_count": count }),
+    ))
 }
 
 /// Sync all registries
@@ -2321,13 +2367,20 @@ async fn upgrade_packages(
         )
     })?;
 
-    let upgraded: Vec<_> = results.iter().map(|r| serde_json::json!({
-        "name": r.name,
-        "version": r.version,
-        "already_installed": r.already_installed
-    })).collect();
+    let upgraded: Vec<_> = results
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "name": r.name,
+                "version": r.version,
+                "already_installed": r.already_installed
+            })
+        })
+        .collect();
 
-    Ok(Json(serde_json::json!({ "success": true, "upgraded": upgraded })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "upgraded": upgraded }),
+    ))
 }
 
 /// Get package dependencies
@@ -2421,7 +2474,10 @@ async fn get_skill_scan_history(
         Some(store) => store.get_skill_history(&skill_name).unwrap_or_default(),
         None => vec![],
     };
-    Json(SkillHistoryResponse { skill_name, results })
+    Json(SkillHistoryResponse {
+        skill_name,
+        results,
+    })
 }
 
 #[derive(Serialize)]
@@ -2434,15 +2490,17 @@ struct SkillHistoryResponse {
 async fn get_security_summary(State(state): State<Arc<AppState>>) -> Json<ScanSummary> {
     let total_skills = state.registry.list().len();
     match &state.scan_store {
-        Some(store) => Json(store.get_summary(total_skills).unwrap_or_else(|_| ScanSummary::empty(total_skills))),
+        Some(store) => Json(
+            store
+                .get_summary(total_skills)
+                .unwrap_or_else(|_| ScanSummary::empty(total_skills)),
+        ),
         None => Json(ScanSummary::empty(total_skills)),
     }
 }
 
 /// Scan all registered skills
-async fn scan_all_skills(
-    State(state): State<Arc<AppState>>,
-) -> Json<ScanAllResponse> {
+async fn scan_all_skills(State(state): State<Arc<AppState>>) -> Json<ScanAllResponse> {
     let skills = state.registry.list();
     let mut results = Vec::new();
     let mut errors = Vec::new();
@@ -2450,22 +2508,20 @@ async fn scan_all_skills(
     for skill_meta in &skills {
         let skill_name = &skill_meta.name;
         match state.registry.get(skill_name) {
-            Some(skill) => {
-                match security_scan_skill(&skill.path) {
-                    Ok(result) => {
-                        if let Some(ref store) = state.scan_store {
-                            let _ = store.save_result(&result);
-                        }
-                        results.push(StoredScanResult::from_scan_result(result));
+            Some(skill) => match security_scan_skill(&skill.path) {
+                Ok(result) => {
+                    if let Some(ref store) = state.scan_store {
+                        let _ = store.save_result(&result);
                     }
-                    Err(e) => {
-                        errors.push(ScanErrorEntry {
-                            skill_name: skill_name.clone(),
-                            error: e.to_string(),
-                        });
-                    }
+                    results.push(StoredScanResult::from_scan_result(result));
                 }
-            }
+                Err(e) => {
+                    errors.push(ScanErrorEntry {
+                        skill_name: skill_name.clone(),
+                        error: e.to_string(),
+                    });
+                }
+            },
             None => {
                 errors.push(ScanErrorEntry {
                     skill_name: skill_name.clone(),

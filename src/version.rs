@@ -299,7 +299,11 @@ mod tests {
 
         // Create a version
         let version = manager
-            .create_version("test-skill", "# Test Skill\nHello world", Some("Initial version"))
+            .create_version(
+                "test-skill",
+                "# Test Skill\nHello world",
+                Some("Initial version"),
+            )
             .unwrap();
 
         assert_eq!(version.skill_name, "test-skill");

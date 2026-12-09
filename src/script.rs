@@ -18,9 +18,10 @@ pub fn execute_script(
     let start = Instant::now();
 
     // Find the main script (first .py or .sh in scripts/)
-    let main_script = skill.scripts.first().ok_or_else(|| {
-        Error::SkillExecution("No scripts found in skill".to_string())
-    })?;
+    let main_script = skill
+        .scripts
+        .first()
+        .ok_or_else(|| Error::SkillExecution("No scripts found in skill".to_string()))?;
 
     // Serialize arguments to JSON for script input
     let input_json = serde_json::to_string(arguments)
@@ -31,12 +32,12 @@ pub fn execute_script(
     let mut cmd = match main_script.script_type {
         ScriptType::Python => {
             let mut c = Command::new("python3");
-            c.arg(&main_script.path);  // relative path like "scripts/main.py"
+            c.arg(&main_script.path); // relative path like "scripts/main.py"
             c
         }
         ScriptType::Bash => {
             let mut c = Command::new("bash");
-            c.arg(&main_script.path);  // relative path like "scripts/helper.sh"
+            c.arg(&main_script.path); // relative path like "scripts/helper.sh"
             c
         }
     };
@@ -135,19 +136,27 @@ fn wait_with_timeout(
         match child.try_wait()? {
             Some(status) => {
                 // Process has exited, collect output
-                let stdout = child.stdout.take().map(|mut s| {
-                    use std::io::Read;
-                    let mut buf = Vec::new();
-                    let _ = s.read_to_end(&mut buf);
-                    buf
-                }).unwrap_or_default();
+                let stdout = child
+                    .stdout
+                    .take()
+                    .map(|mut s| {
+                        use std::io::Read;
+                        let mut buf = Vec::new();
+                        let _ = s.read_to_end(&mut buf);
+                        buf
+                    })
+                    .unwrap_or_default();
 
-                let stderr = child.stderr.take().map(|mut s| {
-                    use std::io::Read;
-                    let mut buf = Vec::new();
-                    let _ = s.read_to_end(&mut buf);
-                    buf
-                }).unwrap_or_default();
+                let stderr = child
+                    .stderr
+                    .take()
+                    .map(|mut s| {
+                        use std::io::Read;
+                        let mut buf = Vec::new();
+                        let _ = s.read_to_end(&mut buf);
+                        buf
+                    })
+                    .unwrap_or_default();
 
                 return Ok(std::process::Output {
                     status,

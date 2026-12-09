@@ -208,7 +208,9 @@ impl SkillRegistry {
     /// Reload a specific skill
     #[allow(dead_code)]
     pub fn reload(&self, name: &str) -> Result<()> {
-        let skill = self.get(name).ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
+        let skill = self
+            .get(name)
+            .ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
         let new_skill = LoadedSkill::from_dir(&skill.path)?;
 
         let mut skills = self.skills.write();
@@ -261,7 +263,9 @@ impl SkillRegistry {
     ///
     /// Unlike `reload`, this will reload even if the skill path changed.
     pub fn force_reload(&self, name: &str) -> Result<()> {
-        let skill = self.get(name).ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
+        let skill = self
+            .get(name)
+            .ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
         let new_skill = LoadedSkill::from_dir(&skill.path)?;
 
         let mut skills = self.skills.write();
@@ -347,11 +351,20 @@ A simple test skill.
         // Verify we can parse the frontmatter
         let content = std::fs::read_to_string(&skill_md_path).unwrap();
         let result = parse_frontmatter(&content);
-        assert!(result.is_ok(), "Failed to parse frontmatter: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Failed to parse frontmatter: {:?}",
+            result.err()
+        );
 
         // Test the registry loads the skill correctly
         let registry = SkillRegistry::new(dir.path().to_path_buf()).unwrap();
-        assert_eq!(registry.len(), 1, "Expected 1 skill, got {}", registry.len());
+        assert_eq!(
+            registry.len(),
+            1,
+            "Expected 1 skill, got {}",
+            registry.len()
+        );
         assert!(registry.get("test-skill").is_some());
     }
 }

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
-use crate::scan::{ScanResult, SecurityIssue, UrlInfo, PatternMatch};
+use crate::scan::{PatternMatch, ScanResult, SecurityIssue, UrlInfo};
 
 /// A scan result as stored/retrieved from the database
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -78,10 +78,7 @@ impl SkillsPanel {
         if self.skills.is_empty() {
             let empty_msg = ratatui::widgets::Paragraph::new(vec![
                 Line::from(""),
-                Line::from(Span::styled(
-                    "  No skills found",
-                    Theme::muted(),
-                )),
+                Line::from(Span::styled("  No skills found", Theme::muted())),
                 Line::from(""),
                 Line::from(Span::styled(
                     "  Check your skills directory or run:",
@@ -119,20 +116,11 @@ impl SkillsPanel {
 
                 let content = vec![
                     Line::from(vec![
-                        Span::styled(
-                            if is_selected { "▶ " } else { "  " },
-                            Theme::highlight(),
-                        ),
+                        Span::styled(if is_selected { "▶ " } else { "  " }, Theme::highlight()),
                         Span::styled(&skill.name, name_style.add_modifier(Modifier::BOLD)),
-                        Span::styled(
-                            format!(" v{}", skill.version),
-                            Theme::muted(),
-                        ),
+                        Span::styled(format!(" v{}", skill.version), Theme::muted()),
                     ]),
-                    Line::from(Span::styled(
-                        format!("    {}", desc),
-                        Theme::muted(),
-                    )),
+                    Line::from(Span::styled(format!("    {}", desc), Theme::muted())),
                 ];
 
                 ListItem::new(content)

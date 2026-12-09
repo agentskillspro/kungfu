@@ -98,14 +98,12 @@ impl LlmProvider for MockLlmProvider {
             .unwrap_or("");
 
         if let Some(mock_response) = self.find_response(last_user_message) {
-            let skill_call = mock_response.skill_call.map(|(name, args)| {
-                SkillCall {
-                    skill_name: name.to_string(),
-                    arguments: serde_json::from_str(args).unwrap_or(serde_json::Value::Null),
-                    result: None,
-                    duration_ms: None,
-                    status: SkillCallStatus::Pending,
-                }
+            let skill_call = mock_response.skill_call.map(|(name, args)| SkillCall {
+                skill_name: name.to_string(),
+                arguments: serde_json::from_str(args).unwrap_or(serde_json::Value::Null),
+                result: None,
+                duration_ms: None,
+                status: SkillCallStatus::Pending,
             });
 
             ChatResponse {

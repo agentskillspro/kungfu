@@ -57,7 +57,9 @@ impl StatusBar {
         let help_text = match (active_tab, input_focus) {
             (Tab::Chat, InputFocus::Navigation) => "i:input  1/2:tabs  q:quit",
             (Tab::Chat, InputFocus::ChatInput) => "Enter:send  Esc:cancel  Shift+Enter:newline",
-            (Tab::Skills, InputFocus::Navigation) => "↑↓:select  Enter:execute  i:input  1/2:tabs  q:quit",
+            (Tab::Skills, InputFocus::Navigation) => {
+                "↑↓:select  Enter:execute  i:input  1/2:tabs  q:quit"
+            }
             (Tab::Skills, InputFocus::ExecutorInput) => "Enter:execute  Esc:cancel",
             _ => "q:quit",
         };

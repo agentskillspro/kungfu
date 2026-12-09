@@ -15,7 +15,9 @@ use tui_textarea::TextArea;
 
 use super::components::{ChatPanel, SkillExecutor, SkillsPanel};
 use super::events::{handle_key_event, Action};
-use super::services::{ChatMessage, ChatService, LlmProvider, MessageRole, MockLlmProvider, SkillCall};
+use super::services::{
+    ChatMessage, ChatService, LlmProvider, MessageRole, MockLlmProvider, SkillCall,
+};
 use super::ui;
 use super::TuiConfig;
 use crate::error::{Error, Result};
@@ -109,7 +111,8 @@ impl App {
         // Initialize chat input
         let mut chat_input = TextArea::default();
         chat_input.set_cursor_line_style(ratatui::style::Style::default());
-        chat_input.set_placeholder_text("Type your message... (Enter to send, Shift+Enter for newline)");
+        chat_input
+            .set_placeholder_text("Type your message... (Enter to send, Shift+Enter for newline)");
 
         // Get skills for the panel
         let skills: Vec<SkillMetadata> = registry.list();
@@ -134,7 +137,8 @@ impl App {
     /// Run the TUI event loop
     pub async fn run(&mut self) -> Result<()> {
         // Setup terminal
-        enable_raw_mode().map_err(|e| Error::Internal(format!("Failed to enable raw mode: {}", e)))?;
+        enable_raw_mode()
+            .map_err(|e| Error::Internal(format!("Failed to enable raw mode: {}", e)))?;
         let mut stdout = io::stdout();
         execute!(stdout, EnterAlternateScreen)
             .map_err(|e| Error::Internal(format!("Failed to enter alternate screen: {}", e)))?;
@@ -154,7 +158,10 @@ impl App {
     }
 
     /// Main event loop
-    async fn event_loop(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
+    async fn event_loop(
+        &mut self,
+        terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    ) -> Result<()> {
         while self.running {
             // Draw UI
             terminal
@@ -239,7 +246,9 @@ impl App {
                     self.chat_input.move_cursor(tui_textarea::CursorMove::Up);
                 }
                 (_, InputFocus::ExecutorInput) => {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::Up);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::Up);
                 }
             },
             Action::Down => match (self.active_tab, self.input_focus) {
@@ -253,7 +262,9 @@ impl App {
                     self.chat_input.move_cursor(tui_textarea::CursorMove::Down);
                 }
                 (_, InputFocus::ExecutorInput) => {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::Down);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::Down);
                 }
             },
             Action::Select => {
@@ -302,28 +313,37 @@ impl App {
                 if self.input_focus == InputFocus::ChatInput {
                     self.chat_input.move_cursor(tui_textarea::CursorMove::Back);
                 } else if self.input_focus == InputFocus::ExecutorInput {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::Back);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::Back);
                 }
             }
             Action::Right => {
                 if self.input_focus == InputFocus::ChatInput {
-                    self.chat_input.move_cursor(tui_textarea::CursorMove::Forward);
+                    self.chat_input
+                        .move_cursor(tui_textarea::CursorMove::Forward);
                 } else if self.input_focus == InputFocus::ExecutorInput {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::Forward);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::Forward);
                 }
             }
             Action::Home => {
                 if self.input_focus == InputFocus::ChatInput {
                     self.chat_input.move_cursor(tui_textarea::CursorMove::Head);
                 } else if self.input_focus == InputFocus::ExecutorInput {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::Head);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::Head);
                 }
             }
             Action::End => {
                 if self.input_focus == InputFocus::ChatInput {
                     self.chat_input.move_cursor(tui_textarea::CursorMove::End);
                 } else if self.input_focus == InputFocus::ExecutorInput {
-                    self.skill_executor.input.move_cursor(tui_textarea::CursorMove::End);
+                    self.skill_executor
+                        .input
+                        .move_cursor(tui_textarea::CursorMove::End);
                 }
             }
             Action::ClearInput => {
@@ -408,7 +428,8 @@ impl App {
         let input_json: serde_json::Value = match serde_json::from_str(&input_text) {
             Ok(v) => v,
             Err(e) => {
-                self.skill_executor.set_error(format!("Invalid JSON: {}", e));
+                self.skill_executor
+                    .set_error(format!("Invalid JSON: {}", e));
                 return Ok(());
             }
         };
@@ -416,7 +437,10 @@ impl App {
         // Execute the skill
         self.skill_executor.set_loading(true);
 
-        let result = self.chat_service.execute_skill(&skill.name, input_json).await;
+        let result = self
+            .chat_service
+            .execute_skill(&skill.name, input_json)
+            .await;
 
         self.skill_executor.set_loading(false);
 

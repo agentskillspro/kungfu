@@ -37,7 +37,8 @@ impl WasmRuntime {
         Ok(Self {
             engine,
             module_cache: Mutex::new(lru::LruCache::new(
-                std::num::NonZeroUsize::new(cache_size).unwrap_or(std::num::NonZeroUsize::new(100).unwrap()),
+                std::num::NonZeroUsize::new(cache_size)
+                    .unwrap_or(std::num::NonZeroUsize::new(100).unwrap()),
             )),
         })
     }
@@ -154,12 +155,14 @@ impl WasmRuntime {
                 let output: serde_json::Value = serde_json::from_str(&output_json)
                     .map_err(|e| Error::SkillExecution(format!("Invalid output JSON: {}", e)))?;
 
-                Ok(ExecuteResult::success(output).with_metadata(ExecutionMetadata {
-                    duration_ms: Some(duration_ms),
-                    fuel_consumed: Some(fuel_consumed),
-                    memory_used_mb: None,
-                    logs: host_logs,
-                }))
+                Ok(
+                    ExecuteResult::success(output).with_metadata(ExecutionMetadata {
+                        duration_ms: Some(duration_ms),
+                        fuel_consumed: Some(fuel_consumed),
+                        memory_used_mb: None,
+                        logs: host_logs,
+                    }),
+                )
             }
             Ok(Err(e)) => {
                 // Execution error
@@ -169,22 +172,27 @@ impl WasmRuntime {
                     format!("Execution failed: {}", e)
                 };
 
-                Ok(ExecuteResult::error(error_msg).with_metadata(ExecutionMetadata {
+                Ok(
+                    ExecuteResult::error(error_msg).with_metadata(ExecutionMetadata {
+                        duration_ms: Some(duration_ms),
+                        fuel_consumed: Some(fuel_consumed),
+                        memory_used_mb: None,
+                        logs: host_logs,
+                    }),
+                )
+            }
+            Err(_) => {
+                // Timeout
+                Ok(ExecuteResult::error(format!(
+                    "Execution timed out after {}ms",
+                    limits.timeout_ms
+                ))
+                .with_metadata(ExecutionMetadata {
                     duration_ms: Some(duration_ms),
                     fuel_consumed: Some(fuel_consumed),
                     memory_used_mb: None,
                     logs: host_logs,
                 }))
-            }
-            Err(_) => {
-                // Timeout
-                Ok(ExecuteResult::error(format!("Execution timed out after {}ms", limits.timeout_ms))
-                    .with_metadata(ExecutionMetadata {
-                        duration_ms: Some(duration_ms),
-                        fuel_consumed: Some(fuel_consumed),
-                        memory_used_mb: None,
-                        logs: host_logs,
-                    }))
             }
         }
     }

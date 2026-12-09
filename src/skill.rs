@@ -27,9 +27,9 @@ use crate::error::{Error, Result};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuntimeType {
-    Script,  // Claude Skills native
-    Wasm,    // KungFu sandboxed
-    None,    // Instructions only
+    Script, // Claude Skills native
+    Wasm,   // KungFu sandboxed
+    None,   // Instructions only
 }
 
 /// Script information
@@ -65,16 +65,15 @@ pub fn parse_frontmatter(content: &str) -> Result<(SkillManifest, String)> {
     // Must start with ---
     if !content.starts_with("---") {
         return Err(Error::InvalidManifest(
-            "SKILL.md must start with YAML frontmatter (---)".to_string()
+            "SKILL.md must start with YAML frontmatter (---)".to_string(),
         ));
     }
 
     // Find the closing ---
     let after_first = &content[3..];
-    let end_pos = after_first.find("\n---")
-        .ok_or_else(|| Error::InvalidManifest(
-            "SKILL.md frontmatter must have closing ---".to_string()
-        ))?;
+    let end_pos = after_first.find("\n---").ok_or_else(|| {
+        Error::InvalidManifest("SKILL.md frontmatter must have closing ---".to_string())
+    })?;
 
     let yaml_content = &after_first[..end_pos].trim();
     let markdown_content = after_first[end_pos + 4..].trim().to_string();
@@ -95,7 +94,6 @@ pub fn parse_frontmatter(content: &str) -> Result<(SkillManifest, String)> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillManifest {
     // === Agent Skills Standard Fields (Required) ===
-
     /// Skill name: lowercase letters, numbers, hyphens only, max 64 chars
     /// Cannot start/end with hyphen or contain consecutive hyphens (--)
     pub name: String,
@@ -105,7 +103,6 @@ pub struct SkillManifest {
     pub description: String,
 
     // === Agent Skills Standard Fields (Optional) ===
-
     /// License name or reference to bundled license file
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
@@ -123,11 +120,14 @@ pub struct SkillManifest {
     /// Pre-approved tools list (space-delimited in YAML, parsed to Vec)
     /// e.g., "Bash(git:*) Bash(jq:*) Read"
     /// EXPERIMENTAL: Support varies by agent implementation
-    #[serde(default, rename = "allowed-tools", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "allowed-tools",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub allowed_tools: Option<String>,
 
     // === KungFu Runtime Extensions ===
-
     /// Runtime configuration (KungFu extension)
     #[serde(default)]
     pub runtime: RuntimeSpec,
@@ -269,7 +269,11 @@ impl SkillManifest {
             ));
         }
 
-        if !self.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        if !self
+            .name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
             return Err(Error::InvalidManifest(
                 "name must contain only lowercase letters, numbers, and hyphens".to_string(),
             ));
@@ -305,7 +309,9 @@ impl SkillManifest {
         // Max 1024 chars, non-empty, no XML tags
 
         if self.description.is_empty() {
-            return Err(Error::InvalidManifest("description cannot be empty".to_string()));
+            return Err(Error::InvalidManifest(
+                "description cannot be empty".to_string(),
+            ));
         }
 
         if self.description.len() > 1024 {
@@ -337,7 +343,8 @@ impl SkillManifest {
     /// Convert to API metadata format
     pub fn to_metadata(&self) -> SkillMetadata {
         // Extract version from metadata if present
-        let version = self.metadata
+        let version = self
+            .metadata
             .as_ref()
             .and_then(|m| m.get("version"))
             .cloned()
@@ -441,7 +448,8 @@ impl LoadedSkill {
                             };
 
                             if let Some(stype) = script_type {
-                                let rel_path = format!("scripts/{}", entry.file_name().to_string_lossy());
+                                let rel_path =
+                                    format!("scripts/{}", entry.file_name().to_string_lossy());
                                 let deps = detect_dependencies(&script_path, &stype);
                                 all_dependencies.extend(deps.clone());
                                 scripts.push(ScriptInfo {
@@ -648,15 +656,68 @@ fn contains_xml_tags(s: &str) -> bool {
 
 // Python standard library modules (not external dependencies)
 const PYTHON_STDLIB: &[&str] = &[
-    "abc", "argparse", "ast", "asyncio", "base64", "collections", "contextlib",
-    "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum",
-    "functools", "glob", "gzip", "hashlib", "heapq", "html", "http", "importlib",
-    "inspect", "io", "itertools", "json", "logging", "math", "mimetypes",
-    "multiprocessing", "operator", "os", "pathlib", "pickle", "platform",
-    "pprint", "queue", "random", "re", "shutil", "signal", "socket", "sqlite3",
-    "statistics", "string", "struct", "subprocess", "sys", "tempfile", "textwrap",
-    "threading", "time", "traceback", "typing", "unittest", "urllib", "uuid",
-    "warnings", "weakref", "xml", "zipfile", "zlib",
+    "abc",
+    "argparse",
+    "ast",
+    "asyncio",
+    "base64",
+    "collections",
+    "contextlib",
+    "copy",
+    "csv",
+    "dataclasses",
+    "datetime",
+    "decimal",
+    "difflib",
+    "enum",
+    "functools",
+    "glob",
+    "gzip",
+    "hashlib",
+    "heapq",
+    "html",
+    "http",
+    "importlib",
+    "inspect",
+    "io",
+    "itertools",
+    "json",
+    "logging",
+    "math",
+    "mimetypes",
+    "multiprocessing",
+    "operator",
+    "os",
+    "pathlib",
+    "pickle",
+    "platform",
+    "pprint",
+    "queue",
+    "random",
+    "re",
+    "shutil",
+    "signal",
+    "socket",
+    "sqlite3",
+    "statistics",
+    "string",
+    "struct",
+    "subprocess",
+    "sys",
+    "tempfile",
+    "textwrap",
+    "threading",
+    "time",
+    "traceback",
+    "typing",
+    "unittest",
+    "urllib",
+    "uuid",
+    "warnings",
+    "weakref",
+    "xml",
+    "zipfile",
+    "zlib",
 ];
 
 /// Detect dependencies from a script file
@@ -701,11 +762,41 @@ fn detect_dependencies(path: &Path, script_type: &ScriptType) -> Vec<String> {
         ScriptType::Bash => {
             // Detect common commands used in bash scripts
             let common_tools = [
-                "curl", "wget", "jq", "yq", "awk", "sed", "grep", "git", "docker",
-                "kubectl", "aws", "gcloud", "az", "terraform", "ansible", "ffmpeg",
-                "imagemagick", "convert", "pdftk", "ghostscript", "node", "npm",
-                "yarn", "python", "python3", "pip", "pip3", "ruby", "gem", "go",
-                "cargo", "rustc", "java", "mvn", "gradle",
+                "curl",
+                "wget",
+                "jq",
+                "yq",
+                "awk",
+                "sed",
+                "grep",
+                "git",
+                "docker",
+                "kubectl",
+                "aws",
+                "gcloud",
+                "az",
+                "terraform",
+                "ansible",
+                "ffmpeg",
+                "imagemagick",
+                "convert",
+                "pdftk",
+                "ghostscript",
+                "node",
+                "npm",
+                "yarn",
+                "python",
+                "python3",
+                "pip",
+                "pip3",
+                "ruby",
+                "gem",
+                "go",
+                "cargo",
+                "rustc",
+                "java",
+                "mvn",
+                "gradle",
             ];
 
             for tool in common_tools {

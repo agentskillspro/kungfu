@@ -59,9 +59,7 @@ mod http_api_tests {
             let release_binary = std::env::current_dir()
                 .unwrap()
                 .join("target/release/kungfu");
-            let debug_binary = std::env::current_dir()
-                .unwrap()
-                .join("target/debug/kungfu");
+            let debug_binary = std::env::current_dir().unwrap().join("target/debug/kungfu");
 
             let binary = if release_binary.exists() {
                 release_binary
@@ -232,7 +230,10 @@ mod unit_api_tests {
         let skill_dir = dir.path().join("echo-test");
         assert!(skill_dir.exists());
         assert!(skill_dir.join("SKILL.md").exists(), "SKILL.md must exist");
-        assert!(skill_dir.join("skill.wasm").exists(), "skill.wasm must exist");
+        assert!(
+            skill_dir.join("skill.wasm").exists(),
+            "skill.wasm must exist"
+        );
     }
 
     #[test]
@@ -242,15 +243,28 @@ mod unit_api_tests {
 
         // Read SKILL.md and verify it has YAML frontmatter
         let content = fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
-        assert!(content.starts_with("---"), "SKILL.md must start with YAML frontmatter");
-        assert!(content.contains("name: echo-test"), "SKILL.md must contain name");
-        assert!(content.contains("description:"), "SKILL.md must contain description");
+        assert!(
+            content.starts_with("---"),
+            "SKILL.md must start with YAML frontmatter"
+        );
+        assert!(
+            content.contains("name: echo-test"),
+            "SKILL.md must contain name"
+        );
+        assert!(
+            content.contains("description:"),
+            "SKILL.md must contain description"
+        );
     }
 
     #[test]
     fn test_echo_skill_source_exists() {
         let source = get_echo_test_skill_path();
-        assert!(source.exists(), "echo-test skill must exist at {:?}", source);
+        assert!(
+            source.exists(),
+            "echo-test skill must exist at {:?}",
+            source
+        );
         assert!(source.join("SKILL.md").exists(), "SKILL.md must exist");
         assert!(source.join("skill.wasm").exists(), "skill.wasm must exist");
     }

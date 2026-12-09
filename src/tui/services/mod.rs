@@ -3,7 +3,9 @@
 pub mod chat_service;
 pub mod mock_provider;
 
-pub use chat_service::{ChatMessage, ChatResponse, ChatService, MessageRole, SkillCall, SkillCallStatus};
+pub use chat_service::{
+    ChatMessage, ChatResponse, ChatService, MessageRole, SkillCall, SkillCallStatus,
+};
 pub use mock_provider::MockLlmProvider;
 
 /// Trait for LLM providers

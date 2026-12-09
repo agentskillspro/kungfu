@@ -177,7 +177,6 @@ enum Commands {
     },
 
     // ========== Package Manager Commands ==========
-
     /// Sync the skill registry index
     Update {
         /// Update only a specific registry
@@ -263,7 +262,6 @@ enum Commands {
     },
 
     // ========== Authoring Commands ==========
-
     /// Create a new skill from template
     New {
         /// Skill name
@@ -301,7 +299,6 @@ enum Commands {
     },
 
     // ========== Testing Commands ==========
-
     /// Run skill test suite
     Test {
         /// Path to skill directory (default: current directory)
@@ -447,7 +444,6 @@ enum Commands {
     },
 
     // ========== Registry Management Commands ==========
-
     /// Manage skill registries
     #[command(subcommand)]
     Registry(RegistryCommands),
@@ -641,14 +637,10 @@ async fn main() -> Result<()> {
                     })
                 }
                 (Some(_), None) => {
-                    return Err(Error::Config(
-                        "--tls-cert requires --tls-key".to_string(),
-                    ));
+                    return Err(Error::Config("--tls-cert requires --tls-key".to_string()));
                 }
                 (None, Some(_)) => {
-                    return Err(Error::Config(
-                        "--tls-key requires --tls-cert".to_string(),
-                    ));
+                    return Err(Error::Config("--tls-key requires --tls-cert".to_string()));
                 }
                 (None, None) => None,
             };
@@ -699,7 +691,12 @@ async fn main() -> Result<()> {
             validate_skill(&path).await?;
         }
 
-        Commands::Scan { path, verbose, format, deep } => {
+        Commands::Scan {
+            path,
+            verbose,
+            format,
+            deep,
+        } => {
             scan_skill_command(&path, verbose, &format, deep).await?;
         }
 
@@ -753,7 +750,11 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Search { query, verified, registry } => {
+        Commands::Search {
+            query,
+            verified,
+            registry,
+        } => {
             let pm = pkgmgr::PackageManager::from_config(&config)?;
             let results = pm.search_with_options(&query, registry.as_deref(), verified)?;
 
@@ -781,7 +782,13 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Install { skill, no_deps, registry: _, scan, scan_strict } => {
+        Commands::Install {
+            skill,
+            no_deps,
+            registry: _,
+            scan,
+            scan_strict,
+        } => {
             let pm = pkgmgr::PackageManager::from_config(&config)?;
 
             // Parse skill reference: "registry:name@version" or "name@version"
@@ -812,12 +819,24 @@ async fn main() -> Result<()> {
                             println!("{} {} is already installed", result.name, result.version);
                         } else {
                             println!("Successfully installed {} {}", result.name, result.version);
-                            audit::log_install(&result.name, &result.version, skill_ref.registry.as_deref(), true, "Installed successfully");
+                            audit::log_install(
+                                &result.name,
+                                &result.version,
+                                skill_ref.registry.as_deref(),
+                                true,
+                                "Installed successfully",
+                            );
                             installed_skills.push((result.name, result.version));
                         }
                     }
                     Err(e) => {
-                        audit::log_install(&skill_ref.name, "unknown", skill_ref.registry.as_deref(), false, &format!("Install failed: {}", e));
+                        audit::log_install(
+                            &skill_ref.name,
+                            "unknown",
+                            skill_ref.registry.as_deref(),
+                            false,
+                            &format!("Install failed: {}", e),
+                        );
                         eprintln!("Install failed: {}", e);
                         std::process::exit(1);
                     }
@@ -826,24 +845,39 @@ async fn main() -> Result<()> {
                 // Install with dependencies (uses the skill name)
                 match pm.install_with_deps(&skill_ref.name).await {
                     Ok(results) => {
-                        let installed: Vec<_> = results.iter()
-                            .filter(|r| !r.already_installed)
-                            .collect();
+                        let installed: Vec<_> =
+                            results.iter().filter(|r| !r.already_installed).collect();
 
                         if installed.is_empty() {
-                            println!("{} and all dependencies are already installed", skill_ref.name);
+                            println!(
+                                "{} and all dependencies are already installed",
+                                skill_ref.name
+                            );
                         } else {
                             for result in &installed {
                                 println!("Installed {} {}", result.name, result.version);
-                                audit::log_install(&result.name, &result.version, skill_ref.registry.as_deref(), true, "Installed with dependencies");
-                                installed_skills.push((result.name.clone(), result.version.clone()));
+                                audit::log_install(
+                                    &result.name,
+                                    &result.version,
+                                    skill_ref.registry.as_deref(),
+                                    true,
+                                    "Installed with dependencies",
+                                );
+                                installed_skills
+                                    .push((result.name.clone(), result.version.clone()));
                             }
                             println!();
                             println!("Successfully installed {} package(s)", installed.len());
                         }
                     }
                     Err(e) => {
-                        audit::log_install(&skill_ref.name, "unknown", skill_ref.registry.as_deref(), false, &format!("Install failed: {}", e));
+                        audit::log_install(
+                            &skill_ref.name,
+                            "unknown",
+                            skill_ref.registry.as_deref(),
+                            false,
+                            &format!("Install failed: {}", e),
+                        );
                         eprintln!("Install failed: {}", e);
                         std::process::exit(1);
                     }
@@ -887,8 +921,13 @@ async fn main() -> Result<()> {
                 if scan_strict && has_critical {
                     eprintln!();
                     eprintln!("ERROR: Security scan found critical issues.");
-                    eprintln!("The skill has been installed but contains potential security risks.");
-                    eprintln!("Use 'kungfu uninstall {}' to remove it.", installed_skills[0].0);
+                    eprintln!(
+                        "The skill has been installed but contains potential security risks."
+                    );
+                    eprintln!(
+                        "Use 'kungfu uninstall {}' to remove it.",
+                        installed_skills[0].0
+                    );
                     std::process::exit(1);
                 }
             }
@@ -1008,7 +1047,10 @@ async fn main() -> Result<()> {
                 println!("{:<30} {:<12} DOWNLOADS", "NAME", "VERSION");
                 println!("{}", "-".repeat(60));
                 for skill in results {
-                    println!("{:<30} {:<12} {}", skill.name, skill.version, skill.downloads);
+                    println!(
+                        "{:<30} {:<12} {}",
+                        skill.name, skill.version, skill.downloads
+                    );
                 }
             } else {
                 // List installed
@@ -1021,13 +1063,20 @@ async fn main() -> Result<()> {
                     println!("{}", "-".repeat(60));
                     for skill in installed {
                         let pinned = if skill.pinned { " (pinned)" } else { "" };
-                        println!("{:<30} {:<12} {}{}", skill.name, skill.version, skill.installed_at, pinned);
+                        println!(
+                            "{:<30} {:<12} {}{}",
+                            skill.name, skill.version, skill.installed_at, pinned
+                        );
                     }
                 }
             }
         }
 
-        Commands::New { name, template, output } => {
+        Commands::New {
+            name,
+            template,
+            output,
+        } => {
             create_skill(&name, &template, output.as_deref())?;
         }
 
@@ -1039,7 +1088,14 @@ async fn main() -> Result<()> {
             package_skill(&path, output.as_deref())?;
         }
 
-        Commands::Test { path, update_snapshots, filter, input, interactive, show_skill } => {
+        Commands::Test {
+            path,
+            update_snapshots,
+            filter,
+            input,
+            interactive,
+            show_skill,
+        } => {
             // Check if this is an Agent Skills format skill
             let skill_md_path = path.join("SKILL.md");
             let is_agent_skill = if skill_md_path.exists() {
@@ -1059,11 +1115,22 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Publish { path, repo, pr, no_scan, no_validate, dry_run } => {
+        Commands::Publish {
+            path,
+            repo,
+            pr,
+            no_scan,
+            no_validate,
+            dry_run,
+        } => {
             publish_skill(&path, repo.as_deref(), pr, no_scan, no_validate, dry_run).await?;
         }
 
-        Commands::Rate { skill, stars, comment } => {
+        Commands::Rate {
+            skill,
+            stars,
+            comment,
+        } => {
             rate_skill(&skill, stars, comment.as_deref(), &config)?;
         }
 
@@ -1075,7 +1142,13 @@ async fn main() -> Result<()> {
             view_audit_log(limit, skill.as_deref(), json)?;
         }
 
-        Commands::Bench { skill, iterations, input, skills_dir, output } => {
+        Commands::Bench {
+            skill,
+            iterations,
+            input,
+            skills_dir,
+            output,
+        } => {
             run_benchmark(&skill, iterations, &input, &skills_dir, &output, &config).await?;
         }
 
@@ -1083,7 +1156,12 @@ async fn main() -> Result<()> {
             run_repl(&skill, &skills_dir, &config).await?;
         }
 
-        Commands::Tui { skills_dir, mock, api_base_url, model } => {
+        Commands::Tui {
+            skills_dir,
+            mock,
+            api_base_url,
+            model,
+        } => {
             // Auto-detect mock mode if no OPENAI_API_KEY
             let use_mock = mock || std::env::var("OPENAI_API_KEY").is_err();
 
@@ -1150,7 +1228,13 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             }
         }
 
-        RegistryCommands::Add { name, url, github, priority, auth } => {
+        RegistryCommands::Add {
+            name,
+            url,
+            github,
+            priority,
+            auth,
+        } => {
             if let Some(repo) = github {
                 // Parse GitHub tap
                 let mut tap_config = pkgmgr::parse_github_tap(&repo, name.as_deref())?;
@@ -1164,7 +1248,10 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
                 println!("name = \"{}\"", tap_config.name);
                 println!("url = \"{}\"", tap_config.url);
                 println!("registry_type = \"github\"");
-                println!("github_repo = \"{}\"", tap_config.github_repo.as_ref().unwrap_or(&repo));
+                println!(
+                    "github_repo = \"{}\"",
+                    tap_config.github_repo.as_ref().unwrap_or(&repo)
+                );
                 println!("branch = \"{}\"", tap_config.branch);
                 println!("priority = {}", tap_config.priority);
                 println!("auth = \"github\"");
@@ -1189,10 +1276,17 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
         }
 
         RegistryCommands::Remove { name } => {
-            println!("To remove registry '{}', remove its [[registry]] section from your config file.", name);
+            println!(
+                "To remove registry '{}', remove its [[registry]] section from your config file.",
+                name
+            );
         }
 
-        RegistryCommands::BuildIndex { skills_dir, config: reg_config, output } => {
+        RegistryCommands::BuildIndex {
+            skills_dir,
+            config: reg_config,
+            output,
+        } => {
             println!("Building index.db from skills in: {}", skills_dir.display());
 
             if let Some(cfg_path) = reg_config {
@@ -1204,7 +1298,13 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             println!("Index written to: {}", output.display());
         }
 
-        RegistryCommands::Sync { whitelist, skills_dir, source, mark_unverified, force } => {
+        RegistryCommands::Sync {
+            whitelist,
+            skills_dir,
+            source,
+            mark_unverified,
+            force,
+        } => {
             println!("Syncing skills from whitelist: {}", whitelist.display());
             println!("Output directory: {}", skills_dir.display());
 
@@ -1224,7 +1324,11 @@ async fn handle_registry_command(cmd: RegistryCommands, config: &Config) -> Resu
             println!("This feature will be available in a future release.");
         }
 
-        RegistryCommands::Verify { skill, skills_dir, unverify } => {
+        RegistryCommands::Verify {
+            skill,
+            skills_dir,
+            unverify,
+        } => {
             let action = if unverify { "unverified" } else { "verified" };
             println!("Marking skill '{}' as {}", skill, action);
 
@@ -1451,11 +1555,19 @@ async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
                         let metadata_path = path.join("metadata.json");
                         let (verified, verified_at, verified_by) = if metadata_path.exists() {
                             if let Ok(content) = std::fs::read_to_string(&metadata_path) {
-                                if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&content) {
+                                if let Ok(meta) =
+                                    serde_json::from_str::<serde_json::Value>(&content)
+                                {
                                     (
-                                        meta.get("verified").and_then(|v| v.as_bool()).unwrap_or(false),
-                                        meta.get("verified_at").and_then(|v| v.as_str()).map(String::from),
-                                        meta.get("verified_by").and_then(|v| v.as_str()).map(String::from),
+                                        meta.get("verified")
+                                            .and_then(|v| v.as_bool())
+                                            .unwrap_or(false),
+                                        meta.get("verified_at")
+                                            .and_then(|v| v.as_str())
+                                            .map(String::from),
+                                        meta.get("verified_by")
+                                            .and_then(|v| v.as_str())
+                                            .map(String::from),
                                     )
                                 } else {
                                     (false, None, None)
@@ -1468,18 +1580,19 @@ async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
                         };
 
                         // Calculate checksum
-                        let checksum = if let Ok(wasm_content) = std::fs::read(path.join("skill.wasm")) {
-                            use sha2::{Digest, Sha256};
-                            let mut hasher = Sha256::new();
-                            hasher.update(&wasm_content);
-                            hex::encode(hasher.finalize())
-                        } else {
-                            // Checksum of SKILL.md if no wasm
-                            use sha2::{Digest, Sha256};
-                            let mut hasher = Sha256::new();
-                            hasher.update(std::fs::read(&skill_md)?);
-                            hex::encode(hasher.finalize())
-                        };
+                        let checksum =
+                            if let Ok(wasm_content) = std::fs::read(path.join("skill.wasm")) {
+                                use sha2::{Digest, Sha256};
+                                let mut hasher = Sha256::new();
+                                hasher.update(&wasm_content);
+                                hex::encode(hasher.finalize())
+                            } else {
+                                // Checksum of SKILL.md if no wasm
+                                use sha2::{Digest, Sha256};
+                                let mut hasher = Sha256::new();
+                                hasher.update(std::fs::read(&skill_md)?);
+                                hex::encode(hasher.finalize())
+                            };
 
                         // Insert into database
                         conn.execute(
@@ -1548,7 +1661,9 @@ async fn publish_skill(
     // Check SKILL.md exists
     let skill_md_path = skill_path.join("SKILL.md");
     if !skill_md_path.exists() {
-        return Err(Error::Config("SKILL.md not found. Is this a skill directory?".into()));
+        return Err(Error::Config(
+            "SKILL.md not found. Is this a skill directory?".into(),
+        ));
     }
 
     // Parse skill metadata
@@ -1566,7 +1681,8 @@ async fn publish_skill(
             "unknown".to_string()
         }
     } else {
-        skill_path.file_name()
+        skill_path
+            .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unknown")
             .to_string()
@@ -1620,10 +1736,20 @@ async fn publish_skill(
         // Direct push to specified repository
         match publish_to_repo(&skill_path, &skill_name, target_repo).await {
             Ok(()) => {
-                audit::log_publish(&skill_name, Some(target_repo), true, &format!("Published to {}", target_repo));
+                audit::log_publish(
+                    &skill_name,
+                    Some(target_repo),
+                    true,
+                    &format!("Published to {}", target_repo),
+                );
             }
             Err(e) => {
-                audit::log_publish(&skill_name, Some(target_repo), false, &format!("Publish failed: {}", e));
+                audit::log_publish(
+                    &skill_name,
+                    Some(target_repo),
+                    false,
+                    &format!("Publish failed: {}", e),
+                );
                 return Err(e);
             }
         }
@@ -1631,10 +1757,20 @@ async fn publish_skill(
         // Fork and PR to public registry
         match publish_via_pr(&skill_path, &skill_name).await {
             Ok(()) => {
-                audit::log_publish(&skill_name, Some("kungfu-public"), true, "Published via PR to public registry");
+                audit::log_publish(
+                    &skill_name,
+                    Some("kungfu-public"),
+                    true,
+                    "Published via PR to public registry",
+                );
             }
             Err(e) => {
-                audit::log_publish(&skill_name, Some("kungfu-public"), false, &format!("Publish failed: {}", e));
+                audit::log_publish(
+                    &skill_name,
+                    Some("kungfu-public"),
+                    false,
+                    &format!("Publish failed: {}", e),
+                );
                 return Err(e);
             }
         }
@@ -1671,7 +1807,10 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
         // Full URL: extract owner/repo
         let parts: Vec<&str> = repo.trim_end_matches('/').split('/').collect();
         if parts.len() >= 2 {
-            (parts[parts.len() - 2].to_string(), parts[parts.len() - 1].to_string())
+            (
+                parts[parts.len() - 2].to_string(),
+                parts[parts.len() - 1].to_string(),
+            )
         } else {
             return Err(Error::Config("Invalid repository URL".into()));
         }
@@ -1681,24 +1820,37 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
         if parts.len() == 2 {
             (parts[0].to_string(), parts[1].to_string())
         } else {
-            return Err(Error::Config("Invalid repository format. Use 'owner/repo'".into()));
+            return Err(Error::Config(
+                "Invalid repository format. Use 'owner/repo'".into(),
+            ));
         }
     } else {
-        return Err(Error::Config("Invalid repository format. Use 'owner/repo' or full GitHub URL".into()));
+        return Err(Error::Config(
+            "Invalid repository format. Use 'owner/repo' or full GitHub URL".into(),
+        ));
     };
 
     // Check if gh CLI is available
-    let gh_check = Command::new("gh")
-        .arg("--version")
-        .output();
+    let gh_check = Command::new("gh").arg("--version").output();
 
     if gh_check.is_err() {
         println!("GitHub CLI (gh) not found. Install it from: https://cli.github.com/");
         println!();
         println!("Manual steps to publish:");
-        println!("  1. Clone the repository: git clone https://github.com/{}/{}", owner, repo_name);
-        println!("  2. Copy your skill: cp -r {} {}/skills/{}", skill_path.display(), repo_name, skill_name);
-        println!("  3. Commit and push: cd {} && git add . && git commit -m 'Add {}' && git push", repo_name, skill_name);
+        println!(
+            "  1. Clone the repository: git clone https://github.com/{}/{}",
+            owner, repo_name
+        );
+        println!(
+            "  2. Copy your skill: cp -r {} {}/skills/{}",
+            skill_path.display(),
+            repo_name,
+            skill_name
+        );
+        println!(
+            "  3. Commit and push: cd {} && git add . && git commit -m 'Add {}' && git push",
+            repo_name, skill_name
+        );
         return Ok(());
     }
 
@@ -1719,13 +1871,21 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
 
     println!("  Cloning repository...");
     let clone_result = Command::new("gh")
-        .args(["repo", "clone", &format!("{}/{}", owner, repo_name), temp_dir.to_str().unwrap()])
+        .args([
+            "repo",
+            "clone",
+            &format!("{}/{}", owner, repo_name),
+            temp_dir.to_str().unwrap(),
+        ])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to clone repo: {}", e)))?;
 
     if !clone_result.status.success() {
         let stderr = String::from_utf8_lossy(&clone_result.stderr);
-        return Err(Error::Internal(format!("Failed to clone repository: {}", stderr)));
+        return Err(Error::Internal(format!(
+            "Failed to clone repository: {}",
+            stderr
+        )));
     }
 
     // Create skills directory if needed
@@ -1749,7 +1909,13 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
         .output()
         .and_then(|_| {
             Command::new("git")
-                .args(["-C", temp_dir.to_str().unwrap(), "commit", "-m", &format!("Add skill: {}", skill_name)])
+                .args([
+                    "-C",
+                    temp_dir.to_str().unwrap(),
+                    "commit",
+                    "-m",
+                    &format!("Add skill: {}", skill_name),
+                ])
                 .output()
         })
         .map_err(|e| Error::Internal(format!("Failed to commit: {}", e)))?;
@@ -1780,10 +1946,16 @@ async fn publish_to_repo(skill_path: &Path, skill_name: &str, repo: &str) -> Res
     std::fs::remove_dir_all(&temp_dir)?;
 
     println!();
-    println!("Successfully published '{}' to {}/{}", skill_name, owner, repo_name);
+    println!(
+        "Successfully published '{}' to {}/{}",
+        skill_name, owner, repo_name
+    );
     println!();
     println!("Your skill is now available at:");
-    println!("  https://github.com/{}/{}/tree/main/skills/{}", owner, repo_name, skill_name);
+    println!(
+        "  https://github.com/{}/{}/tree/main/skills/{}",
+        owner, repo_name, skill_name
+    );
 
     Ok(())
 }
@@ -1798,9 +1970,7 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     println!();
 
     // Check if gh CLI is available
-    let gh_check = Command::new("gh")
-        .arg("--version")
-        .output();
+    let gh_check = Command::new("gh").arg("--version").output();
 
     if gh_check.is_err() {
         println!("GitHub CLI (gh) not found. Install it from: https://cli.github.com/");
@@ -1842,7 +2012,9 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
 
     let username = String::from_utf8_lossy(&whoami.stdout).trim().to_string();
     if username.is_empty() {
-        return Err(Error::Internal("Could not determine GitHub username".into()));
+        return Err(Error::Internal(
+            "Could not determine GitHub username".into(),
+        ));
     }
 
     // Clone the fork
@@ -1851,7 +2023,12 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
 
     println!("  Cloning your fork...");
     let clone_result = Command::new("gh")
-        .args(["repo", "clone", &format!("{}/registry", username), temp_dir.to_str().unwrap()])
+        .args([
+            "repo",
+            "clone",
+            &format!("{}/registry", username),
+            temp_dir.to_str().unwrap(),
+        ])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to clone fork: {}", e)))?;
 
@@ -1865,7 +2042,13 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     println!("  Creating branch: {}", branch_name);
 
     Command::new("git")
-        .args(["-C", temp_dir.to_str().unwrap(), "checkout", "-b", &branch_name])
+        .args([
+            "-C",
+            temp_dir.to_str().unwrap(),
+            "checkout",
+            "-b",
+            &branch_name,
+        ])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to create branch: {}", e)))?;
 
@@ -1887,16 +2070,32 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
         .args(["-C", temp_dir.to_str().unwrap(), "add", "."])
         .output()?;
 
-    let commit_msg = format!("Add skill: {}\n\nThis skill was submitted via `kungfu publish --pr`.", skill_name);
+    let commit_msg = format!(
+        "Add skill: {}\n\nThis skill was submitted via `kungfu publish --pr`.",
+        skill_name
+    );
     Command::new("git")
-        .args(["-C", temp_dir.to_str().unwrap(), "commit", "-m", &commit_msg])
+        .args([
+            "-C",
+            temp_dir.to_str().unwrap(),
+            "commit",
+            "-m",
+            &commit_msg,
+        ])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to commit: {}", e)))?;
 
     // Push to fork
     println!("  Pushing to your fork...");
     Command::new("git")
-        .args(["-C", temp_dir.to_str().unwrap(), "push", "-u", "origin", &branch_name])
+        .args([
+            "-C",
+            temp_dir.to_str().unwrap(),
+            "push",
+            "-u",
+            "origin",
+            &branch_name,
+        ])
         .output()
         .map_err(|e| Error::Internal(format!("Failed to push: {}", e)))?;
 
@@ -1921,7 +2120,9 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
     std::fs::remove_dir_all(&temp_dir)?;
 
     if pr_result.status.success() {
-        let pr_url = String::from_utf8_lossy(&pr_result.stdout).trim().to_string();
+        let pr_url = String::from_utf8_lossy(&pr_result.stdout)
+            .trim()
+            .to_string();
         println!();
         println!("Successfully created PR for '{}'", skill_name);
         println!();
@@ -1934,7 +2135,10 @@ async fn publish_via_pr(skill_path: &Path, skill_name: &str) -> Result<()> {
         println!("PR creation failed: {}", stderr);
         println!();
         println!("You can manually create a PR at:");
-        println!("  https://github.com/{}/compare/main...{}:{}?expand=1", PUBLIC_REGISTRY, username, branch_name);
+        println!(
+            "  https://github.com/{}/compare/main...{}:{}?expand=1",
+            PUBLIC_REGISTRY, username, branch_name
+        );
     }
 
     Ok(())
@@ -1952,7 +2156,11 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
         if src_path.is_dir() {
             // Skip common non-essential directories
             let dir_name = entry.file_name().to_string_lossy().to_string();
-            if dir_name == ".git" || dir_name == "node_modules" || dir_name == "__pycache__" || dir_name == ".venv" {
+            if dir_name == ".git"
+                || dir_name == "node_modules"
+                || dir_name == "__pycache__"
+                || dir_name == ".venv"
+            {
                 continue;
             }
             copy_dir_recursive(&src_path, &dst_path)?;
@@ -1974,8 +2182,8 @@ fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, _config: &Conf
     }
 
     // Get ratings database path
-    let home = dirs::home_dir()
-        .ok_or_else(|| Error::Internal("Could not find home directory".into()))?;
+    let home =
+        dirs::home_dir().ok_or_else(|| Error::Internal("Could not find home directory".into()))?;
     let ratings_db_path = home.join(".kungfu").join("ratings.db");
 
     // Ensure directory exists
@@ -1996,7 +2204,8 @@ fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, _config: &Conf
             UNIQUE(skill_name)
         )",
         [],
-    ).map_err(|e| Error::Internal(format!("Failed to create ratings table: {}", e)))?;
+    )
+    .map_err(|e| Error::Internal(format!("Failed to create ratings table: {}", e)))?;
 
     // Insert or update rating
     conn.execute(
@@ -2006,9 +2215,7 @@ fn rate_skill(skill_name: &str, stars: u8, comment: Option<&str>, _config: &Conf
     ).map_err(|e| Error::Internal(format!("Failed to save rating: {}", e)))?;
 
     // Display star rating
-    let stars_display: String = (0..5)
-        .map(|i| if i < stars { "★" } else { "☆" })
-        .collect();
+    let stars_display: String = (0..5).map(|i| if i < stars { "★" } else { "☆" }).collect();
 
     println!("Rated '{}': {}", skill_name, stars_display);
 
@@ -2054,7 +2261,10 @@ async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Resul
                 let ratings_db_path = home_path.join(".kungfu").join("ratings.db");
                 if ratings_db_path.exists() {
                     if let Ok(conn) = Connection::open(&ratings_db_path) {
-                        let rating_result: std::result::Result<(i64, Option<String>), rusqlite::Error> = conn.query_row(
+                        let rating_result: std::result::Result<
+                            (i64, Option<String>),
+                            rusqlite::Error,
+                        > = conn.query_row(
                             "SELECT stars, comment FROM ratings WHERE skill_name = ?1",
                             [skill_name],
                             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -2076,8 +2286,14 @@ async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Resul
 
             // Check if installed locally
             if let Ok(Some(installed)) = pm.get_installed(skill_name) {
-                let install_path = home.as_ref()
-                    .map(|h| h.join(".kungfu").join("skills").join(&installed.name).join(&installed.version))
+                let install_path = home
+                    .as_ref()
+                    .map(|h| {
+                        h.join(".kungfu")
+                            .join("skills")
+                            .join(&installed.name)
+                            .join(&installed.version)
+                    })
                     .unwrap_or_default();
 
                 println!();
@@ -2105,7 +2321,12 @@ async fn show_skill(skill_name: &str, show_full: bool, config: &Config) -> Resul
             // Check if it's installed locally but not in registry
             if let Ok(Some(installed)) = pm.get_installed(skill_name) {
                 let install_path = dirs::home_dir()
-                    .map(|h| h.join(".kungfu").join("skills").join(&installed.name).join(&installed.version))
+                    .map(|h| {
+                        h.join(".kungfu")
+                            .join("skills")
+                            .join(&installed.name)
+                            .join(&installed.version)
+                    })
                     .unwrap_or_default();
 
                 println!("Skill: {} (local only)", skill_name);
@@ -2141,8 +2362,14 @@ fn view_audit_log(limit: usize, skill_filter: Option<&str>, json_output: bool) -
 
     // Filter by skill if specified
     let filtered_entries: Vec<_> = if let Some(skill) = skill_filter {
-        entries.into_iter()
-            .filter(|e| e.skill_name.as_ref().map(|n| n.contains(skill)).unwrap_or(false))
+        entries
+            .into_iter()
+            .filter(|e| {
+                e.skill_name
+                    .as_ref()
+                    .map(|n| n.contains(skill))
+                    .unwrap_or(false)
+            })
             .collect()
     } else {
         entries
@@ -2169,7 +2396,9 @@ fn view_audit_log(limit: usize, skill_filter: Option<&str>, json_output: bool) -
 
     for entry in filtered_entries {
         let status = if entry.success { "✓" } else { "✗" };
-        let skill_info = entry.skill_name.as_ref()
+        let skill_info = entry
+            .skill_name
+            .as_ref()
             .map(|n| {
                 if let Some(v) = &entry.skill_version {
                     format!(" [{}@{}]", n, v)
@@ -2179,7 +2408,8 @@ fn view_audit_log(limit: usize, skill_filter: Option<&str>, json_output: bool) -
             })
             .unwrap_or_default();
 
-        println!("{} {} {}{}",
+        println!(
+            "{} {} {}{}",
             entry.timestamp.format("%Y-%m-%d %H:%M:%S"),
             status,
             entry.event_type.to_uppercase(),
@@ -2205,7 +2435,6 @@ fn view_audit_log(limit: usize, skill_filter: Option<&str>, json_output: bool) -
 async fn validate_skill(path: &PathBuf) -> Result<()> {
     use skill::SkillManifest;
 
-
     println!("Validating: {}", path.display());
     println!();
 
@@ -2225,7 +2454,8 @@ async fn validate_skill(path: &PathBuf) -> Result<()> {
             None
         };
 
-        let is_agent_skill = skill_md_content.as_ref()
+        let is_agent_skill = skill_md_content
+            .as_ref()
             .map(|c| c.starts_with("---"))
             .unwrap_or(false);
 
@@ -2294,7 +2524,6 @@ async fn validate_skill(path: &PathBuf) -> Result<()> {
                 }
             }
         }
-
     } else if path.extension().is_some_and(|e| e == "wasm") {
         // Validate standalone WASM file
         print!("  WASM module... ");
@@ -2388,7 +2617,10 @@ fn validate_wasm_module(bytes: &[u8], errors: &mut Vec<String>, warnings: &mut V
         println!("OK (alloc, execute)");
     } else {
         println!("MISSING");
-        errors.push(format!("Missing required exports: {}", missing_exports.join(", ")));
+        errors.push(format!(
+            "Missing required exports: {}",
+            missing_exports.join(", ")
+        ));
     }
 
     // Check imports
@@ -2397,7 +2629,8 @@ fn validate_wasm_module(bytes: &[u8], errors: &mut Vec<String>, warnings: &mut V
     if imports.is_empty() {
         println!("NONE");
     } else {
-        let import_modules: std::collections::HashSet<_> = imports.iter().map(|i| i.module()).collect();
+        let import_modules: std::collections::HashSet<_> =
+            imports.iter().map(|i| i.module()).collect();
         let modules: Vec<_> = import_modules.into_iter().collect();
         println!("OK ({} from {:?})", imports.len(), modules);
 
@@ -2423,7 +2656,12 @@ fn validate_wasm_module(bytes: &[u8], errors: &mut Vec<String>, warnings: &mut V
 }
 
 /// Validate Agent Skills format (SKILL.md with YAML frontmatter)
-fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, warnings: &mut Vec<String>) {
+fn validate_agent_skill(
+    path: &Path,
+    content: &str,
+    errors: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+) {
     // Parse YAML frontmatter
     print!("  Frontmatter... ");
     let frontmatter = if content.starts_with("---") {
@@ -2462,7 +2700,10 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
                         }
                     } else {
                         println!("MISSING");
-                        errors.push(format!("Required field '{}' is missing from frontmatter", field));
+                        errors.push(format!(
+                            "Required field '{}' is missing from frontmatter",
+                            field
+                        ));
                     }
                 }
 
@@ -2472,7 +2713,10 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
                         println!("OK");
                     } else {
                         println!("MISSING (recommended)");
-                        warnings.push(format!("Recommended field '{}' is missing from frontmatter", field));
+                        warnings.push(format!(
+                            "Recommended field '{}' is missing from frontmatter",
+                            field
+                        ));
                     }
                 }
             }
@@ -2490,7 +2734,9 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
     print!("  Markdown content... ");
     let body_start = if content.starts_with("---") {
         content.find("---").and_then(|first| {
-            content[first + 3..].find("---").map(|second| first + 3 + second + 3)
+            content[first + 3..]
+                .find("---")
+                .map(|second| first + 3 + second + 3)
         })
     } else {
         Some(0)
@@ -2503,17 +2749,23 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
 
         if line_count < 10 {
             println!("WARNING ({} lines - too short)", line_count);
-            warnings.push("SKILL.md body is too short (< 10 lines) - add more instructions".to_string());
+            warnings.push(
+                "SKILL.md body is too short (< 10 lines) - add more instructions".to_string(),
+            );
         } else if line_count > 500 {
             println!("WARNING ({} lines - very long)", line_count);
-            warnings.push("SKILL.md is very long (> 500 lines) - consider breaking into sections".to_string());
+            warnings.push(
+                "SKILL.md is very long (> 500 lines) - consider breaking into sections".to_string(),
+            );
         } else {
             println!("OK ({} lines, {} chars)", line_count, char_count);
         }
 
         // Check for recommended sections
-        let has_examples = body.to_lowercase().contains("## example") || body.to_lowercase().contains("### example");
-        let has_instructions = body.to_lowercase().contains("## instruction") || body.to_lowercase().contains("### instruction");
+        let has_examples = body.to_lowercase().contains("## example")
+            || body.to_lowercase().contains("### example");
+        let has_instructions = body.to_lowercase().contains("## instruction")
+            || body.to_lowercase().contains("### instruction");
 
         if !has_examples {
             warnings.push("SKILL.md is missing 'Examples' section".to_string());
@@ -2552,7 +2804,8 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
             // Check each script
             for script in &scripts {
                 let script_path = script.path();
-                let script_name = script_path.file_name()
+                let script_name = script_path
+                    .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("unknown");
 
@@ -2569,7 +2822,10 @@ fn validate_agent_skill(path: &Path, content: &str, errors: &mut Vec<String>, wa
                         println!("OK (has shebang)");
                     } else {
                         println!("WARNING (no extension or shebang)");
-                        warnings.push(format!("Script '{}' has no recognized extension or shebang", script_name));
+                        warnings.push(format!(
+                            "Script '{}' has no recognized extension or shebang",
+                            script_name
+                        ));
                     }
                 } else {
                     println!("WARNING (could not read)");
@@ -2619,11 +2875,11 @@ fn print_info() {
 /// Result of LLM-powered deep scan
 #[derive(Debug, Clone)]
 struct DeepScanResult {
-    prompt_injection_risk: String,  // "low", "medium", "high"
+    prompt_injection_risk: String, // "low", "medium", "high"
     prompt_injection_details: String,
-    semantic_match: String,  // "good", "unclear", "mismatch"
+    semantic_match: String, // "good", "unclear", "mismatch"
     semantic_details: String,
-    suspicious_behavior: String,  // "none", "minor", "major"
+    suspicious_behavior: String, // "none", "minor", "major"
     behavior_details: String,
     overall_assessment: String,
     recommendations: Vec<String>,
@@ -2632,9 +2888,9 @@ struct DeepScanResult {
 /// Run LLM-powered deep scan on a skill
 async fn run_deep_scan(path: &Path) -> Result<DeepScanResult> {
     use async_openai::{
-        Client,
         config::OpenAIConfig,
-        types::{CreateChatCompletionRequestArgs, ChatCompletionRequestUserMessageArgs},
+        types::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
+        Client,
     };
 
     // Read SKILL.md
@@ -2671,7 +2927,8 @@ async fn run_deep_scan(path: &Path) -> Result<DeepScanResult> {
     let client = Client::with_config(config);
 
     // Build the analysis prompt
-    let prompt = format!(r#"You are a security analyst reviewing an AI agent skill. Analyze the following skill for security issues.
+    let prompt = format!(
+        r#"You are a security analyst reviewing an AI agent skill. Analyze the following skill for security issues.
 
 SKILL.MD CONTENT:
 ```
@@ -2706,57 +2963,89 @@ Respond in this exact JSON format:
   "recommendations": ["recommendation 1", "recommendation 2"]
 }}
 
-Only output the JSON, nothing else."#, skill_content, scripts_content);
+Only output the JSON, nothing else."#,
+        skill_content, scripts_content
+    );
 
     // Call OpenAI API
     let request = CreateChatCompletionRequestArgs::default()
         .model("gpt-4o-mini")
-        .messages([
-            ChatCompletionRequestUserMessageArgs::default()
-                .content(prompt)
-                .build()
-                .map_err(|e| Error::Internal(format!("Failed to build message: {}", e)))?
-                .into(),
-        ])
+        .messages([ChatCompletionRequestUserMessageArgs::default()
+            .content(prompt)
+            .build()
+            .map_err(|e| Error::Internal(format!("Failed to build message: {}", e)))?
+            .into()])
         .temperature(0.1)
         .build()
         .map_err(|e| Error::Internal(format!("Failed to build request: {}", e)))?;
 
-    let response = client.chat().create(request).await
+    let response = client
+        .chat()
+        .create(request)
+        .await
         .map_err(|e| Error::Internal(format!("OpenAI API error: {}", e)))?;
 
     // Parse response
-    let content = response.choices.first()
+    let content = response
+        .choices
+        .first()
         .and_then(|c| c.message.content.as_ref())
         .ok_or_else(|| Error::Internal("No response from LLM".into()))?;
 
     // Parse JSON response
-    let json: serde_json::Value = serde_json::from_str(content.trim())
-        .map_err(|e| Error::Internal(format!("Failed to parse LLM response: {}. Response: {}", e, content)))?;
+    let json: serde_json::Value = serde_json::from_str(content.trim()).map_err(|e| {
+        Error::Internal(format!(
+            "Failed to parse LLM response: {}. Response: {}",
+            e, content
+        ))
+    })?;
 
     Ok(DeepScanResult {
-        prompt_injection_risk: json["prompt_injection_risk"].as_str().unwrap_or("unknown").to_string(),
-        prompt_injection_details: json["prompt_injection_details"].as_str().unwrap_or("").to_string(),
-        semantic_match: json["semantic_match"].as_str().unwrap_or("unknown").to_string(),
+        prompt_injection_risk: json["prompt_injection_risk"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
+        prompt_injection_details: json["prompt_injection_details"]
+            .as_str()
+            .unwrap_or("")
+            .to_string(),
+        semantic_match: json["semantic_match"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
         semantic_details: json["semantic_details"].as_str().unwrap_or("").to_string(),
-        suspicious_behavior: json["suspicious_behavior"].as_str().unwrap_or("unknown").to_string(),
+        suspicious_behavior: json["suspicious_behavior"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string(),
         behavior_details: json["behavior_details"].as_str().unwrap_or("").to_string(),
-        overall_assessment: json["overall_assessment"].as_str().unwrap_or("Unable to assess").to_string(),
-        recommendations: json["recommendations"].as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        overall_assessment: json["overall_assessment"]
+            .as_str()
+            .unwrap_or("Unable to assess")
+            .to_string(),
+        recommendations: json["recommendations"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default(),
     })
 }
 
 async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool) -> Result<()> {
-    use scan::{scan_skill, print_scan_result, SecurityStatus};
+    use scan::{print_scan_result, scan_skill, SecurityStatus};
 
     if !path.exists() {
         return Err(Error::Config(format!("Path not found: {}", path.display())));
     }
 
     if !path.is_dir() {
-        return Err(Error::Config(format!("Path must be a directory: {}", path.display())));
+        return Err(Error::Config(format!(
+            "Path must be a directory: {}",
+            path.display()
+        )));
     }
 
     println!("🔍 Scanning skill for security issues...");
@@ -2989,7 +3278,10 @@ fn create_skill(name: &str, template: &str, output: Option<&Path>) -> Result<()>
         "js" | "javascript" => create_js_skill(name, &output_dir)?,
         "skill" | "agentskills" => create_agentskills_skill(name, &output_dir)?,
         _ => {
-            eprintln!("Unknown template: {}. Available: rust, python, js, skill", template);
+            eprintln!(
+                "Unknown template: {}. Available: rust, python, js, skill",
+                template
+            );
             std::process::exit(1);
         }
     }
@@ -3377,7 +3669,8 @@ build/
     std::fs::write(dir.join(".gitignore"), gitignore)?;
 
     // Create a README placeholder in references
-    let references_readme = "# References\n\nPlace any reference documents, PDFs, or supporting materials here.\n";
+    let references_readme =
+        "# References\n\nPlace any reference documents, PDFs, or supporting materials here.\n";
     std::fs::write(dir.join("references/README.md"), references_readme)?;
 
     // Create a README placeholder in assets
@@ -3435,7 +3728,10 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
                     Err(e) => issues.push(format!("Failed to create config dir: {}", e)),
                 }
             } else {
-                warnings.push(format!("Config directory {} does not exist", config_dir.display()));
+                warnings.push(format!(
+                    "Config directory {} does not exist",
+                    config_dir.display()
+                ));
             }
         }
         Some(config_dir)
@@ -3452,7 +3748,9 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
             match std::fs::metadata(&index_path) {
                 Ok(meta) => {
                     let size = meta.len();
-                    let modified = meta.modified().ok()
+                    let modified = meta
+                        .modified()
+                        .ok()
                         .and_then(|t| t.elapsed().ok())
                         .map(|d| format!("{} ago", format_duration(d)))
                         .unwrap_or_else(|| "unknown".to_string());
@@ -3505,7 +3803,10 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
                 println!("OK ({} installed)", valid_count);
             } else {
                 println!("WARNING ({} valid, {} broken)", valid_count, broken_count);
-                warnings.push(format!("{} broken skill installation(s) found", broken_count));
+                warnings.push(format!(
+                    "{} broken skill installation(s) found",
+                    broken_count
+                ));
             }
         } else {
             println!("NONE");
@@ -3549,7 +3850,10 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
                         }
                     }
                 } else {
-                    warnings.push("wasm32-wasip1 target not installed. Run 'rustup target add wasm32-wasip1'".to_string());
+                    warnings.push(
+                        "wasm32-wasip1 target not installed. Run 'rustup target add wasm32-wasip1'"
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -3581,7 +3885,12 @@ async fn run_doctor(show_env: bool, fix: bool) -> Result<()> {
         println!("OS: {}", std::env::consts::OS);
         println!("Arch: {}", std::env::consts::ARCH);
         println!("Version: {}", env!("CARGO_PKG_VERSION"));
-        println!("Working dir: {}", env::current_dir().map(|p| p.display().to_string()).unwrap_or_default());
+        println!(
+            "Working dir: {}",
+            env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        );
 
         // Show installed skills summary
         if let Some(ref config) = config_dir {
@@ -3777,7 +4086,10 @@ fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
     // Load and validate manifest (Claude Skills format)
     let skill_md_path = skill_path.join("SKILL.md");
     if !skill_md_path.exists() {
-        eprintln!("Error: No SKILL.md found in {} (Claude Skills format required)", skill_path.display());
+        eprintln!(
+            "Error: No SKILL.md found in {} (Claude Skills format required)",
+            skill_path.display()
+        );
         std::process::exit(1);
     }
 
@@ -3786,7 +4098,10 @@ fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
     // Check for skill.wasm
     let wasm_path = skill_path.join(&manifest.runtime.module);
     if !wasm_path.exists() {
-        eprintln!("Error: No {} found. Run 'kungfu build' first.", manifest.runtime.module);
+        eprintln!(
+            "Error: No {} found. Run 'kungfu build' first.",
+            manifest.runtime.module
+        );
         std::process::exit(1);
     }
 
@@ -3800,8 +4115,7 @@ fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
     // Create zip file
     let file = std::fs::File::create(&output_path)?;
     let mut zip = zip::ZipWriter::new(file);
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     // Add SKILL.md (primary manifest)
     zip.start_file("SKILL.md", options)?;
@@ -3870,9 +4184,22 @@ async fn run_agent_skill_test(
     println!();
 
     if let Some(fm) = &frontmatter {
-        println!("Skill: {}", fm.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown"));
-        println!("Version: {}", fm.get("version").and_then(|v| v.as_str()).unwrap_or("Unknown"));
-        println!("Description: {}", fm.get("description").and_then(|v| v.as_str()).unwrap_or("No description"));
+        println!(
+            "Skill: {}",
+            fm.get("name").and_then(|v| v.as_str()).unwrap_or("Unknown")
+        );
+        println!(
+            "Version: {}",
+            fm.get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown")
+        );
+        println!(
+            "Description: {}",
+            fm.get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("No description")
+        );
         println!();
     }
 
@@ -3907,7 +4234,8 @@ async fn run_agent_skill_test(
     println!();
 
     // Find main script (main.py, main.sh, index.js, etc.)
-    let main_script = scripts.iter()
+    let main_script = scripts
+        .iter()
         .find(|s| {
             let name = s.file_name().to_string_lossy().to_lowercase();
             name.starts_with("main.") || name.starts_with("index.")
@@ -3920,7 +4248,8 @@ async fn run_agent_skill_test(
     };
 
     let script_path = script.path();
-    let script_name = script_path.file_name()
+    let script_name = script_path
+        .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("unknown");
 
@@ -3981,7 +4310,10 @@ async fn run_agent_skill_test(
 fn run_script(script_path: &Path, input: &str) -> Result<()> {
     use std::process::{Command, Stdio};
 
-    let ext = script_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let ext = script_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
 
     let (cmd, args): (&str, Vec<&str>) = match ext {
         "py" => ("python3", vec![script_path.to_str().unwrap()]),
@@ -4013,7 +4345,8 @@ fn run_script(script_path: &Path, input: &str) -> Result<()> {
         stdin.write_all(input.as_bytes())?;
     }
 
-    let output = child.wait_with_output()
+    let output = child
+        .wait_with_output()
         .map_err(|e| Error::Internal(format!("Failed to wait for script: {}", e)))?;
 
     println!("Exit code: {}", output.status.code().unwrap_or(-1));
@@ -4069,11 +4402,13 @@ async fn run_tests(
         println!("No tests directory found. Create tests/*.json files to add tests.");
         println!();
         println!("Example test file (tests/test_basic.json):");
-        println!(r#"{{
+        println!(
+            r#"{{
   "name": "basic test",
   "input": {{"message": "hello"}},
   "expected_output": {{"result": "hello"}}
-}}"#);
+}}"#
+        );
         return Ok(());
     }
 
@@ -4094,7 +4429,11 @@ async fn run_tests(
         return Ok(());
     }
 
-    println!("Running {} test(s) for {}...", test_files.len(), skill.manifest.name);
+    println!(
+        "Running {} test(s) for {}...",
+        test_files.len(),
+        skill.manifest.name
+    );
     println!();
 
     let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
@@ -4118,16 +4457,22 @@ async fn run_tests(
         let test_content = std::fs::read_to_string(&test_path)?;
         let test_data: serde_json::Value = serde_json::from_str(&test_content)?;
 
-        let name = test_data.get("name")
+        let name = test_data
+            .get("name")
             .and_then(|v| v.as_str())
             .unwrap_or(&test_name);
-        let input = test_data.get("input").cloned().unwrap_or(serde_json::json!({}));
+        let input = test_data
+            .get("input")
+            .cloned()
+            .unwrap_or(serde_json::json!({}));
         let expected = test_data.get("expected_output");
 
         print!("  {} ... ", name);
 
         // Execute skill
-        let result = wasm_runtime.execute(&skill, input.clone(), limits.clone()).await?;
+        let result = wasm_runtime
+            .execute(&skill, input.clone(), limits.clone())
+            .await?;
 
         if result.status == "ok" {
             if let Some(expected_output) = expected {
@@ -4211,7 +4556,10 @@ async fn run_benchmark(
 
     let input_json: serde_json::Value = serde_json::from_str(input_str)?;
 
-    println!("Benchmarking {} ({} iterations)...", skill.manifest.name, iterations);
+    println!(
+        "Benchmarking {} ({} iterations)...",
+        skill.manifest.name, iterations
+    );
     println!();
 
     let wasm_runtime = WasmRuntime::new(config.runtime.cache_size)?;
@@ -4220,7 +4568,9 @@ async fn run_benchmark(
     let mut durations: Vec<f64> = Vec::with_capacity(iterations as usize);
 
     // Warm up (1 run)
-    let _ = wasm_runtime.execute(&skill, input_json.clone(), limits.clone()).await?;
+    let _ = wasm_runtime
+        .execute(&skill, input_json.clone(), limits.clone())
+        .await?;
 
     // Benchmark runs
     for i in 0..iterations {
@@ -4231,7 +4581,9 @@ async fn run_benchmark(
         }
 
         let start = Instant::now();
-        let _ = wasm_runtime.execute(&skill, input_json.clone(), limits.clone()).await?;
+        let _ = wasm_runtime
+            .execute(&skill, input_json.clone(), limits.clone())
+            .await?;
         let duration = start.elapsed().as_secs_f64() * 1000.0; // Convert to ms
         durations.push(duration);
     }
@@ -4288,11 +4640,7 @@ async fn run_benchmark(
     Ok(())
 }
 
-async fn run_repl(
-    skill_name: &str,
-    skills_dir: &Path,
-    config: &Config,
-) -> Result<()> {
+async fn run_repl(skill_name: &str, skills_dir: &Path, config: &Config) -> Result<()> {
     use config::ResourceLimits;
     use runtime::WasmRuntime;
     use skill::LoadedSkill;
@@ -4365,7 +4713,10 @@ async fn run_repl(
                     if skill.manifest.input_schema.is_null() {
                         println!("No input schema defined");
                     } else {
-                        println!("{}", serde_json::to_string_pretty(&skill.manifest.input_schema)?);
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&skill.manifest.input_schema)?
+                        );
                     }
                 }
                 ".clear" | ".c" => {
@@ -4394,7 +4745,10 @@ async fn run_repl(
 
         // Execute skill
         let start = std::time::Instant::now();
-        match wasm_runtime.execute(&skill, input_json, limits.clone()).await {
+        match wasm_runtime
+            .execute(&skill, input_json, limits.clone())
+            .await
+        {
             Ok(result) => {
                 let duration = start.elapsed();
 

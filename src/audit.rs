@@ -4,11 +4,11 @@
 //! Also provides audit logging for server-side skill execution.
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params};
+use parking_lot::Mutex;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
-use parking_lot::Mutex;
 
 use crate::error::{Error, Result};
 
@@ -100,18 +100,21 @@ impl AuditLog {
                 details TEXT
             )",
             [],
-        ).map_err(|e| Error::Internal(format!("Failed to create audit table: {}", e)))?;
+        )
+        .map_err(|e| Error::Internal(format!("Failed to create audit table: {}", e)))?;
 
         // Create index for efficient querying
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(timestamp)",
             [],
-        ).map_err(|e| Error::Internal(format!("Failed to create index: {}", e)))?;
+        )
+        .map_err(|e| Error::Internal(format!("Failed to create index: {}", e)))?;
 
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_audit_skill ON audit_log(skill_name)",
             [],
-        ).map_err(|e| Error::Internal(format!("Failed to create index: {}", e)))?;
+        )
+        .map_err(|e| Error::Internal(format!("Failed to create index: {}", e)))?;
 
         Ok(())
     }
@@ -133,9 +136,7 @@ impl AuditLog {
         let user = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
             .unwrap_or_else(|_| "unknown".to_string());
-        let hostname = gethostname::gethostname()
-            .to_string_lossy()
-            .to_string();
+        let hostname = gethostname::gethostname().to_string_lossy().to_string();
 
         conn.execute(
             "INSERT INTO audit_log (timestamp, event_type, skill_name, skill_version, registry, user, hostname, success, details)
@@ -168,22 +169,24 @@ impl AuditLog {
              LIMIT ?1"
         ).map_err(|e| Error::Internal(format!("Failed to prepare query: {}", e)))?;
 
-        let entries = stmt.query_map([limit], |row| {
-            Ok(AuditEntry {
-                id: row.get(0)?,
-                timestamp: DateTime::parse_from_rfc3339(&row.get::<_, String>(1)?)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now()),
-                event_type: row.get(2)?,
-                skill_name: row.get(3)?,
-                skill_version: row.get(4)?,
-                registry: row.get(5)?,
-                user: row.get(6)?,
-                hostname: row.get(7)?,
-                success: row.get::<_, i32>(8)? != 0,
-                details: row.get(9)?,
+        let entries = stmt
+            .query_map([limit], |row| {
+                Ok(AuditEntry {
+                    id: row.get(0)?,
+                    timestamp: DateTime::parse_from_rfc3339(&row.get::<_, String>(1)?)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    event_type: row.get(2)?,
+                    skill_name: row.get(3)?,
+                    skill_version: row.get(4)?,
+                    registry: row.get(5)?,
+                    user: row.get(6)?,
+                    hostname: row.get(7)?,
+                    success: row.get::<_, i32>(8)? != 0,
+                    details: row.get(9)?,
+                })
             })
-        }).map_err(|e| Error::Internal(format!("Failed to query audit log: {}", e)))?;
+            .map_err(|e| Error::Internal(format!("Failed to query audit log: {}", e)))?;
 
         let mut result = Vec::new();
         for e in entries.flatten() {
@@ -202,7 +205,13 @@ impl AuditLog {
 }
 
 /// Helper function to log an install event
-pub fn log_install(skill_name: &str, version: &str, registry: Option<&str>, success: bool, details: &str) {
+pub fn log_install(
+    skill_name: &str,
+    version: &str,
+    registry: Option<&str>,
+    success: bool,
+    details: &str,
+) {
     if let Ok(log) = AuditLog::new() {
         let _ = log.log(
             AuditEventType::Install,
@@ -232,15 +241,12 @@ pub fn log_uninstall(skill_name: &str, success: bool, details: &str) {
 /// Helper function to log a scan event
 pub fn log_scan(skill_name: &str, deep: bool, success: bool, details: &str) {
     if let Ok(log) = AuditLog::new() {
-        let event_type = if deep { AuditEventType::DeepScan } else { AuditEventType::Scan };
-        let _ = log.log(
-            event_type,
-            Some(skill_name),
-            None,
-            None,
-            success,
-            details,
-        );
+        let event_type = if deep {
+            AuditEventType::DeepScan
+        } else {
+            AuditEventType::Scan
+        };
+        let _ = log.log(event_type, Some(skill_name), None, None, success, details);
     }
 }
 
@@ -331,7 +337,11 @@ impl AuditLogger {
     /// Get recent entries
     pub fn recent(&self, limit: usize) -> Vec<ServerAuditEntry> {
         let entries = self.entries.lock();
-        let start = if entries.len() > limit { entries.len() - limit } else { 0 };
+        let start = if entries.len() > limit {
+            entries.len() - limit
+        } else {
+            0
+        };
         entries[start..].to_vec()
     }
 

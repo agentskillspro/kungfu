@@ -20,10 +20,10 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let main_chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),  // Header with tabs
-            Constraint::Min(10),    // Content area
-            Constraint::Length(3),  // Input area (for chat)
-            Constraint::Length(1),  // Status bar
+            Constraint::Length(3), // Header with tabs
+            Constraint::Min(10),   // Content area
+            Constraint::Length(3), // Input area (for chat)
+            Constraint::Length(1), // Status bar
         ])
         .split(size);
 
@@ -43,10 +43,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
                 // Split view: skills list and executor
                 let skills_chunks = Layout::default()
                     .direction(Direction::Horizontal)
-                    .constraints([
-                        Constraint::Percentage(40),
-                        Constraint::Percentage(60),
-                    ])
+                    .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
                     .split(main_chunks[1]);
 
                 app.skills_panel.render(frame, skills_chunks[0]);
@@ -115,9 +112,10 @@ fn render_header(frame: &mut Frame, area: Rect, active_tab: Tab, mock_mode: bool
 
     // Mock mode indicator
     if mock_mode {
-        let mock_indicator = Paragraph::new(Line::from(vec![
-            Span::styled(" MOCK ", Theme::mock_mode_indicator()),
-        ]));
+        let mock_indicator = Paragraph::new(Line::from(vec![Span::styled(
+            " MOCK ",
+            Theme::mock_mode_indicator(),
+        )]));
         frame.render_widget(mock_indicator, tabs_chunks[1]);
     }
 }
@@ -133,7 +131,11 @@ fn render_chat_input(frame: &mut Frame, area: Rect, app: &mut App) {
         } else {
             Theme::border()
         })
-        .title(if focused { " Type message (Enter to send) " } else { " Press 'i' to type " });
+        .title(if focused {
+            " Type message (Enter to send) "
+        } else {
+            " Press 'i' to type "
+        });
 
     app.chat_input.set_block(block);
     frame.render_widget(&app.chat_input, area);
