@@ -445,6 +445,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .nest("/v1", api_routes)
         // Public routes (health check, root, capabilities)
         .route("/health", get(health_check))
+        .route("/ready", get(readiness))
         // Registered here rather than inside `api_routes` so it stays outside
         // the X-API-Key middleware: the `claudeskillspro` CLI probes this before
         // it has any credentials configured, and it reveals nothing the README
@@ -550,6 +551,28 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Readiness: the skills directory and data directory are usable.
+async fn readiness(State(state): State<Arc<AppState>>) -> Response {
+    let skills_ok = state.registry.skills_dir().is_dir();
+    let data_dir = crate::config::data_dir();
+    let data_ok = std::fs::create_dir_all(&data_dir).is_ok() && data_dir.is_dir();
+    let status = if skills_ok && data_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(serde_json::json!({
+            "ready": status == StatusCode::OK,
+            "skills_dir": skills_ok,
+            "data_dir": data_ok,
+            "skills": state.registry.list().len(),
+        })),
+    )
+        .into_response()
 }
 
 /// Record request count and latency per route (a no-op unless `--metrics`

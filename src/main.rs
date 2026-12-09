@@ -185,9 +185,18 @@ enum Commands {
         #[arg(long, default_value = "text")]
         format: String,
 
-        /// Enable deep scan with LLM analysis (requires API key)
+        /// Also run an LLM review (any OpenAI-compatible endpoint)
         #[arg(long)]
         deep: bool,
+
+        /// OpenAI-compatible base URL for --deep, e.g. http://localhost:11434/v1
+        /// for a local Ollama [default: https://api.openai.com/v1]
+        #[arg(long, env = "OPENAI_BASE_URL")]
+        llm_base_url: Option<String>,
+
+        /// Model for --deep
+        #[arg(long, env = "KUNGFU_LLM_MODEL", default_value = "gpt-4o-mini")]
+        llm_model: String,
     },
 
     /// Show runtime information
@@ -727,8 +736,14 @@ async fn main() -> Result<()> {
             verbose,
             format,
             deep,
+            llm_base_url,
+            llm_model,
         } => {
-            scan_skill_command(&path, verbose, &format, deep).await?;
+            let llm = deep.then_some(LlmEndpoint {
+                base_url: llm_base_url,
+                model: llm_model,
+            });
+            scan_skill_command(&path, verbose, &format, llm).await?;
         }
 
         Commands::Info => {
@@ -1724,10 +1739,15 @@ fn init_logging(verbose: bool, json: bool) {
 
     let subscriber = tracing_subscriber::registry().with(filter);
 
+    // Logs go to stderr; stdout is for command output.
     if json {
-        subscriber.with(fmt::layer().json()).init();
+        subscriber
+            .with(fmt::layer().json().with_writer(std::io::stderr))
+            .init();
     } else {
-        subscriber.with(fmt::layer().pretty()).init();
+        subscriber
+            .with(fmt::layer().compact().with_writer(std::io::stderr))
+            .init();
     }
 }
 
@@ -2876,7 +2896,7 @@ struct DeepScanResult {
 }
 
 /// Run LLM-powered deep scan on a skill
-async fn run_deep_scan(path: &Path) -> Result<DeepScanResult> {
+async fn run_deep_scan(path: &Path, llm: &LlmEndpoint) -> Result<DeepScanResult> {
     use async_openai::{
         config::OpenAIConfig,
         types::{ChatCompletionRequestUserMessageArgs, CreateChatCompletionRequestArgs},
@@ -2908,12 +2928,24 @@ async fn run_deep_scan(path: &Path) -> Result<DeepScanResult> {
         }
     }
 
-    // Check for API key
-    let api_key = std::env::var("OPENAI_API_KEY")
-        .map_err(|_| Error::Config("OPENAI_API_KEY not set. Set it to use deep scan.".into()))?;
+    // A key is required for the hosted API; local servers (Ollama, vLLM,
+    // llama.cpp) usually ignore it.
+    let api_key = match (std::env::var("OPENAI_API_KEY"), &llm.base_url) {
+        (Ok(key), _) => key,
+        (Err(_), Some(_)) => "unused".to_string(),
+        (Err(_), None) => {
+            return Err(Error::Config(
+                "OPENAI_API_KEY not set. Set it, or point --llm-base-url at a local \
+                 OpenAI-compatible server (e.g. http://localhost:11434/v1 for Ollama)"
+                    .into(),
+            ))
+        }
+    };
 
-    // Create OpenAI client
-    let config = OpenAIConfig::new().with_api_key(api_key);
+    let mut config = OpenAIConfig::new().with_api_key(api_key);
+    if let Some(base) = &llm.base_url {
+        config = config.with_api_base(base.trim_end_matches('/'));
+    }
     let client = Client::with_config(config);
 
     // Build the analysis prompt
@@ -2959,7 +2991,7 @@ Only output the JSON, nothing else."#,
 
     // Call OpenAI API
     let request = CreateChatCompletionRequestArgs::default()
-        .model("gpt-4o-mini")
+        .model(llm.model.as_str())
         .messages([ChatCompletionRequestUserMessageArgs::default()
             .content(prompt)
             .build()
@@ -3024,7 +3056,18 @@ Only output the JSON, nothing else."#,
     })
 }
 
-async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool) -> Result<()> {
+/// Where `scan --deep` sends the skill for review.
+struct LlmEndpoint {
+    base_url: Option<String>,
+    model: String,
+}
+
+async fn scan_skill_command(
+    path: &Path,
+    verbose: bool,
+    format: &str,
+    llm: Option<LlmEndpoint>,
+) -> Result<()> {
     use scan::{print_scan_result, scan_skill, SecurityStatus};
 
     if !path.exists() {
@@ -3038,8 +3081,11 @@ async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool
         )));
     }
 
-    println!("🔍 Scanning skill for security issues...");
-    println!();
+    // Progress goes to stderr so `--format json` stdout stays parseable.
+    if format != "json" {
+        eprintln!("🔍 Scanning skill for security issues...");
+        eprintln!();
+    }
 
     let result = scan_skill(path)?;
 
@@ -3075,12 +3121,13 @@ async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool
         print_scan_result(&result, verbose);
     }
 
-    if deep {
-        println!();
-        println!("🤖 Running deep scan (LLM-powered analysis)...");
-        println!();
+    let deep = llm.is_some();
+    if let Some(llm) = llm {
+        eprintln!();
+        eprintln!("🤖 Running deep scan (LLM-powered analysis)...");
+        eprintln!();
 
-        match run_deep_scan(path).await {
+        match run_deep_scan(path, &llm).await {
             Ok(deep_result) => {
                 println!("Deep Scan Results:");
                 println!("==================");
@@ -3140,7 +3187,7 @@ async fn scan_skill_command(path: &Path, verbose: bool, format: &str, deep: bool
             }
             Err(e) => {
                 println!("⚠️  Deep scan failed: {}", e);
-                println!("   Make sure OPENAI_API_KEY is set or use a local LLM.");
+                println!("   Set OPENAI_API_KEY, or use --llm-base-url with a local OpenAI-compatible server.");
             }
         }
     }
