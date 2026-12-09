@@ -285,7 +285,10 @@ pub async fn execute_script(
 
     if !output.success {
         let error_msg = if output.stderr.is_empty() {
-            format!("Script exited with code {:?}", output.exit_code)
+            match output.exit_code {
+                Some(code) => format!("Script exited with code {}", code),
+                None => "Script was terminated by a signal".to_string(),
+            }
         } else {
             output.stderr.trim().to_string()
         };

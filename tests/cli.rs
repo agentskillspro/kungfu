@@ -190,3 +190,55 @@ fn auth_api_key_is_stored_with_private_permissions() {
     assert!(status.contains("internal: configured"), "{status}");
     assert!(!status.contains("k-123"), "secret printed: {status}");
 }
+
+#[test]
+fn test_and_run_use_the_hardened_runner() {
+    let state = tempfile::tempdir().unwrap();
+    let skill = state.path().join("s");
+    std::fs::create_dir_all(skill.join("scripts")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: s\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("scripts/run.sh"),
+        "echo \"secret=${HOST_SECRET:-none}\"\nexit 3\n",
+    )
+    .unwrap();
+
+    // `test`: the host environment is not passed through, and a failing
+    // script fails the command
+    let out = kungfu(state.path())
+        .env("HOST_SECRET", "leak")
+        .arg("test")
+        .arg(&skill)
+        .args(["--input", "{}"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success());
+    assert!(stdout.contains("secret=none"), "{stdout}");
+
+    // `run` executes script skills too, and reports the failure
+    let out = kungfu(state.path())
+        .arg("run")
+        .arg(&skill)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("exited with code 3"));
+}
+
+#[test]
+fn block_enforcement_applies_to_cli_run() {
+    let state = tempfile::tempdir().unwrap();
+    let out = kungfu(state.path())
+        .env("KUNGFU_SCAN_ENFORCE", "block")
+        .arg("run")
+        .arg(repo_path("tests/fixtures/scan/prompt-injection"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Blocked by security scan"));
+}

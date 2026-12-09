@@ -1158,7 +1158,9 @@ async fn run() -> Result<()> {
                 .unwrap_or(false);
             if is_agent_skill && (input.is_some() || interactive || show_skill || !has_wasm) {
                 // Run Agent Skills format testing
-                run_agent_skill_test(&path, input.as_deref(), interactive, show_skill).await?;
+                enforce_scan_cli(&path, &config)?;
+                run_agent_skill_test(&path, input.as_deref(), interactive, show_skill, &config)
+                    .await?;
             } else {
                 // Run WASM skill testing
                 run_tests(&path, update_snapshots, filter.as_deref(), &config).await?;
@@ -3298,11 +3300,7 @@ async fn run_skill(
         eprintln!();
     }
 
-    // Check if skill has WASM
-    if skill.wasm_bytes.is_none() {
-        eprintln!("Error: Skill has no WASM module");
-        std::process::exit(1);
-    }
+    enforce_scan_cli(&skill_path, config)?;
 
     // Get input
     let input_json: serde_json::Value = if let Some(file_path) = input_file {
@@ -3311,6 +3309,31 @@ async fn run_skill(
     } else {
         serde_json::from_str(input_str)?
     };
+
+    // Script and instructions-only skills run the same way the server runs them
+    if skill.wasm_bytes.is_none() {
+        let result = match skill.runtime_type {
+            skill::RuntimeType::Script => {
+                script::execute_script(&skill, &input_json, config.runtime.timeout_ms).await?
+            }
+            _ => {
+                println!("{}", skill.instructions.trim());
+                eprintln!();
+                eprintln!(
+                    "({} has instructions only; there is nothing to execute.)",
+                    skill.manifest.name
+                );
+                return Ok(());
+            }
+        };
+        if result.status == "ok" {
+            if let Some(output) = result.output {
+                println!("{}", serde_json::to_string_pretty(&output)?);
+            }
+            return Ok(());
+        }
+        return Err(Error::SkillExecution(result.error.unwrap_or_default()));
+    }
 
     if verbose {
         eprintln!("Input: {}", serde_json::to_string_pretty(&input_json)?);
@@ -4200,6 +4223,7 @@ async fn run_agent_skill_test(
     input: Option<&str>,
     interactive: bool,
     show_skill: bool,
+    config: &Config,
 ) -> Result<()> {
     use std::io::{self, BufRead, Write};
 
@@ -4333,88 +4357,122 @@ async fn run_agent_skill_test(
                 continue;
             }
 
-            run_script(&script_path, line)?;
+            run_test_script(path, &script_path, line, config).await?;
             println!();
         }
     } else if let Some(input_json) = input {
         // Single test with provided input
         println!("Test Input: {}", input_json);
         println!();
-        run_script(&script_path, input_json)?;
+        if !run_test_script(path, &script_path, input_json, config).await? {
+            return Err(Error::SkillExecution("the script failed".into()));
+        }
     } else {
         // No input provided, run with empty object
         println!("Running with empty input (use --input to provide test data):");
         println!();
-        run_script(&script_path, "{}")?;
+        if !run_test_script(path, &script_path, "{}", config).await? {
+            return Err(Error::SkillExecution("the script failed".into()));
+        }
     }
 
     Ok(())
 }
 
-/// Execute a script with the given input
-fn run_script(script_path: &Path, input: &str) -> Result<()> {
-    use std::process::{Command, Stdio};
+/// Refuse to run a skill the scanner blocks when `[scan] enforce = "block"`,
+/// the same rule the server applies.
+fn enforce_scan_cli(skill_dir: &Path, config: &Config) -> Result<()> {
+    if config.scan.enforce != config::ScanEnforce::Block {
+        return Ok(());
+    }
+    let result = scan::scan_skill(skill_dir)?;
+    if result.overall_status == scan::SecurityStatus::Critical {
+        scan::print_scan_result(&result, false);
+        return Err(Error::Blocked(format!(
+            "{}: {} Scan enforcement is \"block\".",
+            skill_dir.display(),
+            result.summary
+        )));
+    }
+    Ok(())
+}
 
-    let ext = script_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+/// Run one script of a skill the way the server does: scrubbed environment,
+/// time limit, capped output. Returns whether it succeeded.
+async fn run_test_script(
+    skill_dir: &Path,
+    script_path: &Path,
+    input: &str,
+    config: &Config,
+) -> Result<bool> {
+    use skill::ScriptType;
 
-    let (cmd, args): (&str, Vec<&str>) = match ext {
-        "py" => ("python3", vec![script_path.to_str().unwrap()]),
-        "sh" | "bash" => ("bash", vec![script_path.to_str().unwrap()]),
-        "js" => ("node", vec![script_path.to_str().unwrap()]),
-        "ts" => ("npx", vec!["ts-node", script_path.to_str().unwrap()]),
-        "rb" => ("ruby", vec![script_path.to_str().unwrap()]),
-        _ => {
-            // Try to run directly (might have shebang)
-            let script_str = script_path.to_str().unwrap();
-            (script_str, vec![])
+    let script_type = match script_path.extension().and_then(|e| e.to_str()) {
+        Some("py") => ScriptType::Python,
+        Some("sh") | Some("bash") => ScriptType::Bash,
+        other => {
+            return Err(Error::Validation(format!(
+                "kungfu runs Python (.py) and Bash (.sh) scripts; {} isn't supported",
+                other
+                    .map(|e| format!(".{}", e))
+                    .unwrap_or_else(|| "this file".into())
+            )))
         }
     };
+    let rel = script_path
+        .strip_prefix(skill_dir)
+        .unwrap_or(script_path)
+        .to_string_lossy()
+        .into_owned();
+    let skill_name = skill_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let env = vec![
+        ("SKILL_INPUT".to_string(), input.to_string()),
+        ("SKILL_NAME".to_string(), skill_name),
+        (
+            "SKILL_PATH".to_string(),
+            skill_dir.to_string_lossy().into_owned(),
+        ),
+    ];
 
-    println!("Running: {} {}", cmd, args.join(" "));
+    println!(
+        "Running: {} (scrubbed environment, {} ms limit)",
+        rel, config.runtime.timeout_ms
+    );
     println!();
 
-    let mut child = Command::new(cmd)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Internal(format!("Failed to run script: {}", e)))?;
+    let output = script::run_script(
+        skill_dir,
+        &rel,
+        script_type,
+        &[],
+        input.as_bytes(),
+        &env,
+        std::time::Duration::from_millis(config.runtime.timeout_ms),
+    )
+    .await?;
 
-    // Send input to stdin
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        stdin.write_all(input.as_bytes())?;
+    if output.timed_out {
+        println!("Timed out after {} ms", config.runtime.timeout_ms);
+    } else {
+        println!("Exit code: {}", output.exit_code.unwrap_or(-1));
     }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| Error::Internal(format!("Failed to wait for script: {}", e)))?;
-
-    println!("Exit code: {}", output.status.code().unwrap_or(-1));
     println!();
-
     if !output.stdout.is_empty() {
         println!("Output:");
-        println!("{}", String::from_utf8_lossy(&output.stdout));
+        println!("{}", output.stdout);
     }
-
     if !output.stderr.is_empty() {
         println!("Stderr:");
-        println!("{}", String::from_utf8_lossy(&output.stderr));
+        println!("{}", output.stderr);
     }
-
-    // Try to parse output as JSON
-    let stdout_str = String::from_utf8_lossy(&output.stdout);
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(stdout_str.trim()) {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(output.stdout.trim()) {
         println!("Parsed JSON Output:");
         println!("{}", serde_json::to_string_pretty(&json)?);
     }
-
-    Ok(())
+    Ok(output.success)
 }
 
 async fn run_tests(
