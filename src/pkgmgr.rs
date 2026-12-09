@@ -330,6 +330,91 @@ pub(crate) fn extract_zip_safely(bytes: &[u8], dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Version recorded for a skill in a registry: `metadata.version` from
+/// SKILL.md, or 1.0.0.
+pub fn skill_version(manifest: &crate::skill::SkillManifest) -> String {
+    manifest
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get("version"))
+        .filter(|v| !v.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| "1.0.0".to_string())
+}
+
+/// Zip a skill directory: every file except hidden files, build output
+/// (`target/`) and existing zips. Entries are sorted and timestamps fixed, so
+/// the same skill always produces the same bytes (and checksum).
+pub fn create_skill_zip(skill_dir: &Path) -> Result<Vec<u8>> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+        let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || name == "target" || name.ends_with(".zip") {
+                continue;
+            }
+            let path = entry.path();
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                collect(root, &path, out)?;
+            } else if file_type.is_file() {
+                out.push(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
+            }
+        }
+        Ok(())
+    }
+
+    let mut files = Vec::new();
+    collect(skill_dir, skill_dir, &mut files)?;
+    if !files.iter().any(|f| f == Path::new("SKILL.md")) {
+        return Err(Error::Validation(format!(
+            "{} has no SKILL.md",
+            skill_dir.display()
+        )));
+    }
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for rel in files {
+        let full = skill_dir.join(&rel);
+        #[allow(unused_mut)]
+        let mut options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            options = options.unix_permissions(fs::metadata(&full)?.permissions().mode() & 0o755);
+        }
+        let name = rel.to_string_lossy().replace('\\', "/");
+        zip.start_file(name, options)
+            .map_err(|e| Error::Internal(format!("zip error: {}", e)))?;
+        zip.write_all(&fs::read(&full)?)?;
+    }
+    let cursor = zip
+        .finish()
+        .map_err(|e| Error::Internal(format!("zip error: {}", e)))?;
+    Ok(cursor.into_inner())
+}
+
+/// Resolve a registry-relative URL (`packages/x.zip`) against the registry's
+/// base URL. Absolute URLs are returned unchanged.
+fn resolve_registry_url(base: &str, url: &str) -> String {
+    if url.contains("://") {
+        url.to_string()
+    } else {
+        format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            url.trim_start_matches("./").trim_start_matches('/')
+        )
+    }
+}
+
 impl PackageManager {
     /// Create a package manager from configuration
     pub fn from_config(config: &Config) -> Result<Self> {
@@ -485,6 +570,33 @@ impl PackageManager {
     }
 
     /// Create a request with appropriate auth headers
+    /// Fetch bytes from a registry URL. `file://` URLs read from disk, so an
+    /// air-gapped registry can be a directory (or a mounted share).
+    async fn fetch_registry_bytes(&self, registry: &RegistryConfig, url: &str) -> Result<Vec<u8>> {
+        if let Some(path) = url.strip_prefix("file://") {
+            return fs::read(path).map_err(|e| {
+                Error::Internal(format!(
+                    "Registry '{}': cannot read {}: {}",
+                    registry.name, path, e
+                ))
+            });
+        }
+        let response = self.authenticated_get(registry, url).await?;
+        if !response.status().is_success() {
+            return Err(Error::Internal(format!(
+                "Registry '{}' returned {} for {}",
+                registry.name,
+                response.status(),
+                url
+            )));
+        }
+        response
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| Error::Internal(format!("Failed to download {}: {}", url, e)))
+    }
+
     async fn authenticated_get(
         &self,
         registry: &RegistryConfig,
@@ -696,22 +808,10 @@ impl PackageManager {
     /// Update a standard registry (downloads pre-built index.db)
     async fn update_standard_registry(&self, registry: &RegistryState) -> Result<usize> {
         // Build index URL (for GitHub raw: {base_url}/index.db)
-        let index_url = format!("{}/index.db", registry.config.url.trim_end_matches('/'));
-
-        let response = self.authenticated_get(&registry.config, &index_url).await?;
-
-        if !response.status().is_success() {
-            return Err(Error::Internal(format!(
-                "Registry '{}' returned status: {}",
-                registry.config.name,
-                response.status()
-            )));
-        }
-
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| Error::Internal(format!("Failed to download index: {}", e)))?;
+        let index_url = resolve_registry_url(&registry.config.url, "index.db");
+        let bytes = self
+            .fetch_registry_bytes(&registry.config, &index_url)
+            .await?;
 
         // Atomic update: write temp, then rename
         let temp_path = registry.index_path.with_extension("tmp");
@@ -1471,25 +1571,15 @@ impl PackageManager {
     async fn install_from_standard(&self, entry: &SkillEntry) -> Result<InstallResult> {
         println!("Downloading {}@{}...", entry.name, entry.version);
 
-        // Download the skill package
-        let response = self
-            .client
-            .get(&entry.download_url)
-            .send()
-            .await
-            .map_err(|e| Error::Internal(format!("Download failed: {}", e)))?;
-
-        if !response.status().is_success() {
-            return Err(Error::Internal(format!(
-                "Download failed: {}",
-                response.status()
-            )));
-        }
-
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| Error::Internal(format!("Failed to read response: {}", e)))?;
+        // Package URLs in an index may be relative to the registry
+        let registry = entry
+            .source_registry
+            .as_ref()
+            .and_then(|name| self.registries.iter().find(|r| &r.config.name == name))
+            .map(|r| r.config.clone())
+            .ok_or_else(|| Error::Internal(format!("Unknown registry for {}", entry.name)))?;
+        let url = resolve_registry_url(&registry.url, &entry.download_url);
+        let bytes = self.fetch_registry_bytes(&registry, &url).await?;
 
         // Verify checksum
         let mut hasher = Sha256::new();

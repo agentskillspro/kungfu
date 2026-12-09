@@ -293,6 +293,13 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     };
 
     let data_dir = crate::config::data_dir();
+    std::fs::create_dir_all(&data_dir).map_err(|e| {
+        Error::Config(format!(
+            "cannot create data directory {}: {} (set --data-dir or KUNGFU_DATA_DIR)",
+            data_dir.display(),
+            e
+        ))
+    })?;
     info!(path = %data_dir.display(), "Data directory");
 
     let versions = match VersionManager::new(&data_dir) {
@@ -544,7 +551,9 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         // Plain HTTP
         let listener = TcpListener::bind(addr)
             .await
-            .map_err(|e| Error::Internal(format!("Failed to bind: {}", e)))?;
+            .map_err(|e| Error::Config(format!("cannot listen on {}: {}", addr, e)))?;
+        // With --port 0 the OS picks the port; report the real one.
+        let addr = listener.local_addr().unwrap_or(addr);
 
         info!(address = %addr, "Server listening (HTTP)");
         print_ready_banner("http", addr, &skills_dir_display, skill_count, auth_on);

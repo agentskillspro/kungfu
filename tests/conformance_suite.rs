@@ -13,118 +13,23 @@
 //! - POST /v1/skills/validate  - Validate skill manifest
 //! - GET  /health              - Health check endpoint
 
-use std::fs;
-use std::net::TcpListener;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::Duration;
+mod common;
 
+use common::{copy_dir, repo_path, TestServer};
 use reqwest::Client;
 use serde_json::json;
 use tempfile::TempDir;
 
-/// Find an available port
-fn find_available_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-}
-
-/// Get the path to the test skills directory
-fn get_test_skills_path() -> PathBuf {
-    let mut path = std::env::current_dir().unwrap();
-    path.push("skills");
-    path
-}
-
-/// Create a temporary skills directory with test skills
+/// A temporary skills directory with every fixture skill from `skills/`
 fn create_test_skills_dir() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let source = get_test_skills_path();
-
-    // Copy all test skills
-    for entry in fs::read_dir(&source).unwrap() {
+    for entry in std::fs::read_dir(repo_path("skills")).unwrap() {
         let entry = entry.unwrap();
         if entry.path().is_dir() {
-            let skill_name = entry.file_name();
-            let dest = dir.path().join(&skill_name);
-            copy_dir_recursive(&entry.path(), &dest);
+            copy_dir(&entry.path(), &dir.path().join(entry.file_name()));
         }
     }
-
     dir
-}
-
-/// Recursively copy a directory
-fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let dest_path = dst.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir_recursive(&entry.path(), &dest_path);
-        } else {
-            fs::copy(entry.path(), dest_path).unwrap();
-        }
-    }
-}
-
-/// Test server wrapper
-struct TestServer {
-    child: Child,
-    base_url: String,
-    #[allow(dead_code)] // retained for debugging; base_url already encodes it
-    port: u16,
-}
-
-impl TestServer {
-    fn start(skills_dir: &std::path::Path, port: u16) -> Self {
-        // Try release binary first, fall back to debug
-        let release_binary = std::env::current_dir()
-            .unwrap()
-            .join("target/release/kungfu");
-        let debug_binary = std::env::current_dir().unwrap().join("target/debug/kungfu");
-
-        let binary = if release_binary.exists() {
-            release_binary
-        } else {
-            debug_binary
-        };
-
-        let child = Command::new(&binary)
-            .args([
-                "serve",
-                "--skills-dir",
-                skills_dir.to_str().unwrap(),
-                "--port",
-                &port.to_string(),
-                "--host",
-                "127.0.0.1",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("Failed to start test server");
-
-        // Wait for server to start
-        thread::sleep(Duration::from_millis(1500));
-
-        TestServer {
-            child,
-            base_url: format!("http://127.0.0.1:{}", port),
-            port,
-        }
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base_url, path)
-    }
-}
-
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-    }
 }
 
 // ============================================================================
@@ -170,8 +75,7 @@ mod health_endpoint {
     #[tokio::test]
     async fn test_health_returns_200() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/health")).send().await.unwrap();
@@ -182,8 +86,7 @@ mod health_endpoint {
     #[tokio::test]
     async fn test_health_response_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/health")).send().await.unwrap();
@@ -207,8 +110,7 @@ mod list_skills_endpoint {
     #[tokio::test]
     async fn test_list_skills_returns_200() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/v1/skills")).send().await.unwrap();
@@ -219,8 +121,7 @@ mod list_skills_endpoint {
     #[tokio::test]
     async fn test_list_skills_returns_array() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/v1/skills")).send().await.unwrap();
@@ -231,8 +132,7 @@ mod list_skills_endpoint {
     #[tokio::test]
     async fn test_list_skills_metadata_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/v1/skills")).send().await.unwrap();
@@ -255,8 +155,7 @@ mod list_skills_endpoint {
     #[tokio::test]
     async fn test_list_skills_finds_echo_test() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client.get(server.url("/v1/skills")).send().await.unwrap();
@@ -280,8 +179,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_success() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -306,8 +204,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_response_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -343,8 +240,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_output_correctness() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let test_message = "KungFu conformance test";
@@ -377,8 +273,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_not_found() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -397,8 +292,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_with_session_context() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -424,8 +318,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_with_timeout() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -447,8 +340,7 @@ mod execute_endpoint {
     #[tokio::test]
     async fn test_execute_skill_with_resource_limits() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -481,8 +373,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_python() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -522,8 +413,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_response_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -553,8 +443,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_not_found() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -573,8 +462,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_path_traversal_blocked() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -597,8 +485,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_must_be_in_scripts_dir() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -621,8 +508,7 @@ mod execute_script_endpoint {
     #[tokio::test]
     async fn test_execute_script_with_env() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -653,8 +539,7 @@ mod content_endpoint {
     #[tokio::test]
     async fn test_get_skill_md_content() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -676,8 +561,7 @@ mod content_endpoint {
     #[tokio::test]
     async fn test_get_skill_md_default_path() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -693,8 +577,7 @@ mod content_endpoint {
     #[tokio::test]
     async fn test_get_content_skill_not_found() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -710,8 +593,7 @@ mod content_endpoint {
     #[tokio::test]
     async fn test_get_content_file_not_found() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -735,8 +617,7 @@ mod validate_endpoint {
     #[tokio::test]
     async fn test_validate_valid_skill_content() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let valid_skill_content = r#"---
@@ -774,8 +655,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_response_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let resp = client
@@ -797,8 +677,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_missing_frontmatter() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let invalid_content = "# No Frontmatter\nThis skill has no YAML frontmatter.";
@@ -823,8 +702,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_missing_name() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let invalid_content = "---\ndescription: test skill without name\n---\n# Test";
@@ -845,8 +723,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_invalid_name_format() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         // Name with uppercase letters (should be lowercase only)
@@ -871,8 +748,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_from_path() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let skill_path = dir.path().join("echo-test");
@@ -893,8 +769,7 @@ This is a valid skill.
     #[tokio::test]
     async fn test_validate_warnings_for_missing_input_schema() {
         let dir = create_test_skills_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
         let client = Client::new();
 
         let content = "---\nname: test-skill\ndescription: test skill\n---\n# Test";
@@ -921,8 +796,7 @@ This is a valid skill.
 #[tokio::test]
 async fn test_generate_conformance_report() {
     let dir = create_test_skills_dir();
-    let port = find_available_port();
-    let server = TestServer::start(dir.path(), port);
+    let server = TestServer::start(dir.path());
     let client = Client::new();
 
     let mut results: Vec<ConformanceResult> = Vec::new();

@@ -3,106 +3,24 @@
 //! These tests verify the API endpoints work correctly with real WASM skills.
 //! Run with: cargo test --test api_integration
 
-use std::fs;
-use std::net::TcpListener;
-use std::path::PathBuf;
-use std::time::Duration;
-use tempfile::tempdir;
+mod common;
 
-/// Find an available port
-fn find_available_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-}
+use common::{fixture_skills, TestServer};
 
-/// Get the path to the echo-test skill in the repo
-fn get_echo_test_skill_path() -> PathBuf {
-    let mut path = std::env::current_dir().unwrap();
-    path.push("skills/echo-test");
-    path
-}
-
-/// Create a test skill directory by copying the real echo-test skill
+/// A temp skills dir holding a copy of the echo-test skill
 fn create_test_skill_dir() -> tempfile::TempDir {
-    let dir = tempdir().unwrap();
-    let source = get_echo_test_skill_path();
-
-    // Copy the echo-test skill to temp dir
-    let dest = dir.path().join("echo-test");
-    fs::create_dir_all(&dest).unwrap();
-
-    // Copy all files
-    for entry in fs::read_dir(&source).unwrap() {
-        let entry = entry.unwrap();
-        let file_name = entry.file_name();
-        fs::copy(entry.path(), dest.join(&file_name)).unwrap();
-    }
-
-    dir
+    fixture_skills(&["echo-test"])
 }
 
 #[cfg(test)]
 mod http_api_tests {
     use super::*;
     use reqwest::Client;
-    use std::process::{Child, Command, Stdio};
-    use std::thread;
-
-    struct TestServer {
-        child: Child,
-        base_url: String,
-    }
-
-    impl TestServer {
-        fn start(skills_dir: &std::path::Path, port: u16) -> Self {
-            // Try release binary first, fall back to debug
-            let release_binary = std::env::current_dir()
-                .unwrap()
-                .join("target/release/kungfu");
-            let debug_binary = std::env::current_dir().unwrap().join("target/debug/kungfu");
-
-            let binary = if release_binary.exists() {
-                release_binary
-            } else {
-                debug_binary
-            };
-
-            let child = Command::new(&binary)
-                .args([
-                    "serve",
-                    "--skills-dir",
-                    skills_dir.to_str().unwrap(),
-                    "--port",
-                    &port.to_string(),
-                    "--host",
-                    "127.0.0.1",
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("Failed to start test server");
-
-            // Wait for server to start
-            thread::sleep(Duration::from_millis(1000));
-
-            TestServer {
-                child,
-                base_url: format!("http://127.0.0.1:{}", port),
-            }
-        }
-    }
-
-    impl Drop for TestServer {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-        }
-    }
 
     #[tokio::test]
     async fn test_health_endpoint() {
         let dir = create_test_skill_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
 
         let client = Client::new();
         let resp = client
@@ -120,8 +38,7 @@ mod http_api_tests {
     #[tokio::test]
     async fn test_list_skills() {
         let dir = create_test_skill_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
 
         let client = Client::new();
         let resp = client
@@ -143,8 +60,7 @@ mod http_api_tests {
     #[tokio::test]
     async fn test_execute_skill() {
         let dir = create_test_skill_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
 
         let client = Client::new();
         let resp = client
@@ -170,8 +86,7 @@ mod http_api_tests {
     #[tokio::test]
     async fn test_skill_not_found() {
         let dir = create_test_skill_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
 
         let client = Client::new();
         let resp = client
@@ -190,8 +105,7 @@ mod http_api_tests {
     #[tokio::test]
     async fn test_missing_required_field() {
         let dir = create_test_skill_dir();
-        let port = find_available_port();
-        let server = TestServer::start(dir.path(), port);
+        let server = TestServer::start(dir.path());
 
         let client = Client::new();
         let resp = client
@@ -209,10 +123,10 @@ mod http_api_tests {
         // Skill runs but returns error in output (WASM handles validation)
         assert_eq!(resp.status(), 200);
         let json: serde_json::Value = resp.json().await.unwrap();
-        // The skill should return an error for missing required field
+        // The skill must report the missing required field
         assert!(
-            json["output"]["error"].is_string() || json["status"] == "ok",
-            "Expected error or ok status"
+            json["status"] == "error" || json["output"]["error"].is_string(),
+            "expected an error for the missing field, got {json}"
         );
     }
 }
@@ -242,7 +156,7 @@ mod unit_api_tests {
         let skill_dir = dir.path().join("echo-test");
 
         // Read SKILL.md and verify it has YAML frontmatter
-        let content = fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
+        let content = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
         assert!(
             content.starts_with("---"),
             "SKILL.md must start with YAML frontmatter"
@@ -259,7 +173,7 @@ mod unit_api_tests {
 
     #[test]
     fn test_echo_skill_source_exists() {
-        let source = get_echo_test_skill_path();
+        let source = common::repo_path("skills/echo-test");
         assert!(
             source.exists(),
             "echo-test skill must exist at {:?}",

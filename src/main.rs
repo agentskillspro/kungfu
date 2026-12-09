@@ -431,7 +431,7 @@ enum Commands {
         skill: String,
 
         /// Number of iterations
-        #[arg(short, long, default_value = "100")]
+        #[arg(short = 'n', long, default_value = "100")]
         iterations: u32,
 
         /// JSON input for the skill
@@ -608,8 +608,17 @@ async fn main() -> Result<()> {
     };
     init_logging(cli.verbose, json_logs);
 
-    // Load configuration
-    let (mut config, config_path) = Config::load(cli.config.as_deref())?;
+    // Load configuration. Commands that write the config file may name one
+    // that does not exist yet.
+    let edits_config = matches!(
+        cli.command,
+        Commands::Registry(RegistryCommands::Add { .. } | RegistryCommands::Remove { .. })
+            | Commands::Auth(_)
+    );
+    let (mut config, config_path) = match &cli.config {
+        Some(path) if edits_config && !path.exists() => (Config::default(), Some(path.clone())),
+        explicit => Config::load(explicit.as_deref())?,
+    };
     if let Some(path) = &config_path {
         tracing::debug!(path = %path.display(), "Loaded config");
     }
@@ -1131,7 +1140,12 @@ async fn main() -> Result<()> {
                 false
             };
 
-            if is_agent_skill && (input.is_some() || interactive || show_skill) {
+            // Skills without a WASM module (instructions and scripts, which
+            // is what `kungfu new` creates) are tested the Agent Skills way.
+            let has_wasm = skill::LoadedSkill::from_dir(&path)
+                .map(|s| s.wasm_bytes.is_some())
+                .unwrap_or(false);
+            if is_agent_skill && (input.is_some() || interactive || show_skill || !has_wasm) {
                 // Run Agent Skills format testing
                 run_agent_skill_test(&path, input.as_deref(), interactive, show_skill).await?;
             } else {
@@ -1613,8 +1627,17 @@ fn handle_auth_command(
 }
 
 /// Build registry index from skills directory
+/// Build a registry: `index.db` at `output`, plus `packages/<name>-<ver>.zip`
+/// beside it. Serve that directory over HTTP(S), or point a `file://`
+/// registry URL at it.
 async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
     use rusqlite::Connection;
+
+    let packages_root = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
 
     // Create/open the database
     let conn = Connection::open(output)
@@ -1705,20 +1728,20 @@ async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
                             (false, None, None)
                         };
 
-                        // Calculate checksum
-                        let checksum =
-                            if let Ok(wasm_content) = std::fs::read(path.join("skill.wasm")) {
-                                use sha2::{Digest, Sha256};
-                                let mut hasher = Sha256::new();
-                                hasher.update(&wasm_content);
-                                hex::encode(hasher.finalize())
-                            } else {
-                                // Checksum of SKILL.md if no wasm
-                                use sha2::{Digest, Sha256};
-                                let mut hasher = Sha256::new();
-                                hasher.update(std::fs::read(&skill_md)?);
-                                hex::encode(hasher.finalize())
-                            };
+                        // Package the skill next to the index; installs
+                        // download and checksum this zip.
+                        let version = pkgmgr::skill_version(&manifest);
+                        let package = pkgmgr::create_skill_zip(&path)?;
+                        let package_rel = format!("packages/{}-{}.zip", manifest.name, version);
+                        let package_path = packages_root.join(&package_rel);
+                        if let Some(parent) = package_path.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        std::fs::write(&package_path, &package)?;
+                        let checksum = {
+                            use sha2::{Digest, Sha256};
+                            hex::encode(Sha256::digest(&package))
+                        };
 
                         // Insert into database
                         conn.execute(
@@ -1726,11 +1749,11 @@ async fn build_registry_index(skills_dir: &Path, output: &Path) -> Result<()> {
                                VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'), ?7, ?8, ?9)"#,
                             rusqlite::params![
                                 manifest.name,
-                                "1.0.0", // Default version
+                                version,
                                 manifest.description,
                                 None::<String>, // author
                                 checksum,
-                                format!("skills/{}/", manifest.name), // Relative URL
+                                package_rel, // relative to the registry URL
                                 verified as i32,
                                 verified_at,
                                 verified_by,
@@ -4131,8 +4154,6 @@ async fn build_skill(path: &Path, release: bool) -> Result<()> {
 
 fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
     use sha2::{Digest, Sha256};
-    use std::io::Write;
-    use zip::write::SimpleFileOptions;
 
     let skill_path = if path.is_absolute() {
         path.to_path_buf()
@@ -4140,69 +4161,32 @@ fn package_skill(path: &Path, output: Option<&Path>) -> Result<()> {
         std::env::current_dir()?.join(path)
     };
 
-    // Load and validate manifest (Claude Skills format)
     let skill_md_path = skill_path.join("SKILL.md");
     if !skill_md_path.exists() {
-        eprintln!(
-            "Error: No SKILL.md found in {} (Claude Skills format required)",
+        return Err(Error::Validation(format!(
+            "No SKILL.md found in {}",
             skill_path.display()
-        );
-        std::process::exit(1);
+        )));
     }
-
     let (manifest, _instructions) = skill::SkillManifest::from_skill_md(&skill_md_path)?;
+    let version = pkgmgr::skill_version(&manifest);
 
-    // Check for skill.wasm
-    let wasm_path = skill_path.join(&manifest.runtime.module);
-    if !wasm_path.exists() {
-        eprintln!(
-            "Error: No {} found. Run 'kungfu build' first.",
-            manifest.runtime.module
-        );
-        std::process::exit(1);
-    }
+    let output_path = output.map(|p| p.to_path_buf()).unwrap_or_else(|| {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(format!("{}-{}.zip", manifest.name, version))
+    });
 
-    // Determine output path
-    let output_path = output
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| skill_path.join(format!("{}-{}.zip", manifest.name, "1.0.0")));
+    println!("Packaging {} {}...", manifest.name, version);
+    let package = pkgmgr::create_skill_zip(&skill_path)?;
+    std::fs::write(&output_path, &package)?;
 
-    println!("Packaging {}...", manifest.name);
-
-    // Create zip file
-    let file = std::fs::File::create(&output_path)?;
-    let mut zip = zip::ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-    // Add SKILL.md (primary manifest)
-    zip.start_file("SKILL.md", options)?;
-    zip.write_all(&std::fs::read(&skill_md_path)?)?;
-
-    // Add main WASM module
-    zip.start_file(&manifest.runtime.module, options)?;
-    zip.write_all(&std::fs::read(&wasm_path)?)?;
-
-    // Add additional WASM modules
-    for module_path in &manifest.runtime.modules {
-        let full_path = skill_path.join(module_path);
-        if full_path.exists() {
-            zip.start_file(module_path, options)?;
-            zip.write_all(&std::fs::read(&full_path)?)?;
-        }
-    }
-
-    zip.finish()?;
-
-    // Calculate checksum
-    let package_bytes = std::fs::read(&output_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&package_bytes);
-    let checksum = hex::encode(hasher.finalize());
-
-    let size = std::fs::metadata(&output_path)?.len();
-    println!("Created {} ({} bytes)", output_path.display(), size);
-    println!("SHA256: {}", checksum);
-
+    println!(
+        "Created {} ({} bytes)",
+        output_path.display(),
+        package.len()
+    );
+    println!("SHA256: {}", hex::encode(Sha256::digest(&package)));
     Ok(())
 }
 
