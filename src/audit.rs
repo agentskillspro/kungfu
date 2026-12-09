@@ -273,6 +273,7 @@ pub fn log_publish(skill_name: &str, registry: Option<&str>, success: bool, deta
 
 /// Server-side audit event types
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AuditEvent {
     ExecutionSuccess,
     ExecutionFailed,

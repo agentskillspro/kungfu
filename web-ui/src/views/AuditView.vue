@@ -1,120 +1,126 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import DataTable from '../components/common/DataTable.vue'
-import type { AuditEntry } from '../types/audit'
+import { useAudit } from '../composables/useAudit'
+import type { ServerAuditEntry } from '../types/audit'
 
-const mockEntries: AuditEntry[] = [
-  {
-    id: 1,
-    timestamp: new Date().toISOString(),
-    event_type: 'execution_success',
-    skill_name: 'demo-echo',
-    user: 'user',
-    hostname: 'localhost',
-    success: true,
-    details: 'Executed with input: {"message": "hello"}',
-    duration_ms: 150,
-  },
-  {
-    id: 2,
-    timestamp: new Date(Date.now() - 3600000).toISOString(),
-    event_type: 'install',
-    skill_name: 'hello-python',
-    registry: 'kungfu-public',
-    user: 'user',
-    hostname: 'localhost',
-    success: true,
-    details: 'Installed version 1.0.0',
-  },
-  {
-    id: 3,
-    timestamp: new Date(Date.now() - 7200000).toISOString(),
-    event_type: 'scan',
-    skill_name: 'demo-echo',
-    user: 'user',
-    hostname: 'localhost',
-    success: true,
-    details: 'Clean - no issues found',
-  },
-]
+const { entries, loading, error, loadRecent } = useAudit()
+const query = ref('')
+const onlyFailures = ref(false)
+
+onMounted(() => loadRecent())
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return entries.value.filter((e) => {
+    if (onlyFailures.value && e.success) return false
+    if (!q) return true
+    return [e.skill_name, e.event, e.error ?? ''].some((v) => v.toLowerCase().includes(q))
+  })
+})
 
 const columns = [
   { key: 'timestamp', label: 'Time', sortable: true },
-  { key: 'event_type', label: 'Event', sortable: true },
+  { key: 'event', label: 'Event', sortable: true },
   { key: 'skill_name', label: 'Skill', sortable: true },
-  { key: 'success', label: 'Status', sortable: true },
-  { key: 'details', label: 'Details' },
-]
+  { key: 'success', label: 'Result', sortable: true },
+  { key: 'duration_ms', label: 'Duration', sortable: true },
+  { key: 'error', label: 'Details' },
+] as const
+
+const eventLabels: Record<string, string> = {
+  execution_success: 'Ran',
+  execution_failed: 'Run failed',
+  script_executed: 'Script run',
+  skill_not_found: 'Not found',
+  policy_denied: 'Denied by policy',
+  resource_limit_exceeded: 'Limit exceeded',
+  skill_created: 'Created',
+  skill_updated: 'Edited',
+  skill_deleted: 'Deleted',
+  scan_blocked: 'Blocked by scan',
+}
+
+function badgeClass(event: string) {
+  if (event === 'scan_blocked' || event === 'policy_denied') return 'badge badge-red'
+  if (event.endsWith('failed') || event === 'resource_limit_exceeded') return 'badge badge-yellow'
+  return 'badge badge-blue'
+}
 
 function formatTime(timestamp: string) {
   return new Date(timestamp).toLocaleString()
 }
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(filtered.value, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `kungfu-audit-${new Date().toISOString().slice(0, 19)}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+const rowKey = 'request_id' as keyof ServerAuditEntry
 </script>
 
 <template>
   <div>
-    <div class="flex justify-between items-center mb-6">
-      <h1 class="text-2xl font-bold" style="color: var(--text-primary);">Audit Log</h1>
-      <div class="flex gap-3">
-        <button class="btn btn-secondary">
-          <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
-          </svg>
-          Filter
-        </button>
-        <button class="btn btn-secondary">
-          <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          Export
-        </button>
+    <div class="flex flex-wrap justify-between items-center gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold" style="color: var(--text-primary);">Audit Log</h1>
+        <p class="text-sm mt-1" style="color: var(--text-muted);">
+          Every run, edit and blocked skill on this server, newest first.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-3 items-center">
+        <input v-model="query" type="search" class="input w-72" placeholder="Filter by skill, event or error" aria-label="Filter audit log" />
+        <label class="flex items-center gap-2 text-sm" style="color: var(--text-secondary);">
+          <input v-model="onlyFailures" type="checkbox" /> Failures only
+        </label>
+        <button class="btn btn-secondary" :disabled="loading" @click="loadRecent()">Refresh</button>
+        <button class="btn btn-secondary" :disabled="!filtered.length" @click="exportJson">Export JSON</button>
       </div>
     </div>
 
+    <div v-if="error" class="card p-4 mb-4 text-sm text-red-500">{{ error }}</div>
+
     <div class="card">
-      <DataTable :columns="columns" :data="mockEntries">
+      <DataTable
+        :columns="columns as any"
+        :data="filtered"
+        :loading="loading"
+        :row-key="rowKey"
+        empty-message="Nothing recorded yet. Run or edit a skill and it shows up here."
+      >
         <template #cell-timestamp="{ value }">
           <span class="text-sm font-mono">{{ formatTime(value) }}</span>
         </template>
-        <template #cell-event_type="{ value }">
-          <span class="badge badge-blue">{{ value }}</span>
+        <template #cell-event="{ value }">
+          <span :class="badgeClass(value)">{{ eventLabels[value] ?? value }}</span>
         </template>
         <template #cell-skill_name="{ value }">
           <span class="font-mono text-sm">{{ value || '-' }}</span>
         </template>
         <template #cell-success="{ value }">
-          <span
-            class="inline-flex items-center gap-1"
-            :style="{ color: value ? '#22c55e' : '#ef4444' }"
-          >
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                v-if="value"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M5 13l4 4L19 7"
-              />
-              <path
-                v-else
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-            {{ value ? 'Success' : 'Failed' }}
+          <span class="inline-flex items-center gap-1" :style="{ color: value ? '#22c55e' : '#ef4444' }">
+            {{ value ? 'OK' : 'Failed' }}
           </span>
         </template>
-        <template #cell-details="{ value }">
-          <span class="text-sm truncate max-w-xs block" style="color: var(--text-muted);">
-            {{ value }}
+        <template #cell-duration_ms="{ value }">
+          <span class="text-sm font-mono" style="color: var(--text-muted);">{{ value != null ? `${value} ms` : '-' }}</span>
+        </template>
+        <template #cell-error="{ value }">
+          <span class="text-sm truncate max-w-md block" style="color: var(--text-muted);" :title="value ?? ''">
+            {{ value || '-' }}
           </span>
         </template>
       </DataTable>
     </div>
 
     <p class="mt-4 text-sm" style="color: var(--text-muted);">
-      Full audit log with filtering and export will be implemented in Phase 7.
+      Showing the last {{ entries.length }} entries kept in memory. Start the server with
+      <code>--audit-file</code> (or <code>KUNGFU_AUDIT_FILE</code>) to keep a permanent JSON-lines log.
     </p>
   </div>
 </template>

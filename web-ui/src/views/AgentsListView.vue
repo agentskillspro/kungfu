@@ -78,7 +78,7 @@ async function handleScan(name: string) {
       <div>
         <h1 class="text-2xl font-bold" style="color: var(--text-primary);">Agent Directories</h1>
         <p class="text-sm mt-1" style="color: var(--text-muted);">
-          Discover skills across Claude Code, Cursor, Windsurf, Aider, Codex and custom directories
+          Find skills your agents already use: Claude Code (.claude/skills), .agent/skills, and any directory you add
         </p>
       </div>
       <button class="btn btn-primary" @click="showAddModal = true">

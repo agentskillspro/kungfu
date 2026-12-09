@@ -285,8 +285,8 @@ async fn scan_enforcement_blocks_critical_skills() {
         .iter()
         .map(|e| e["event"].as_str().unwrap().to_string())
         .collect();
-    assert!(events.contains(&"ScanBlocked".to_string()), "{events:?}");
-    assert!(events.contains(&"SkillCreated".to_string()), "{events:?}");
+    assert!(events.contains(&"scan_blocked".to_string()), "{events:?}");
+    assert!(events.contains(&"skill_created".to_string()), "{events:?}");
 }
 
 #[tokio::test]

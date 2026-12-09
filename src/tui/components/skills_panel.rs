@@ -85,7 +85,7 @@ impl SkillsPanel {
                     Theme::muted(),
                 )),
                 Line::from(Span::styled(
-                    "  kungfu update && kungfu install demo-echo",
+                    "  kungfu serve   (creates ./skills with examples)",
                     Style::default().fg(Theme::ACCENT),
                 )),
             ])

@@ -229,6 +229,24 @@ input[type="checkbox"]:focus {
   color: var(--text-muted);
 }
 
+.badge-red {
+  background-color: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+}
+.dark .badge-red {
+  background-color: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+.badge-yellow {
+  background-color: rgba(234, 179, 8, 0.12);
+  color: #a16207;
+}
+.dark .badge-yellow {
+  background-color: rgba(234, 179, 8, 0.2);
+  color: #facc15;
+}
+
 /* Code/pre styles */
 pre, code {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;

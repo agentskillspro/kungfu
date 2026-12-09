@@ -22,8 +22,9 @@ export const skillsApi = {
   },
 
   // Get skill file content
+  // (raw: SKILL.md with its frontmatter, as stored on disk)
   async getContent(skill: string, path: string = 'SKILL.md'): Promise<string> {
-    return apiClient.get<string>('/v1/skills/content', { skill, path })
+    return apiClient.get<string>('/v1/skills/content', { skill, path, raw: 'true' })
   },
 
   // List skill files

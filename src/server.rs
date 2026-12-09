@@ -992,6 +992,10 @@ async fn execute_skill(
 /// Query parameters for content endpoint
 #[derive(Deserialize)]
 struct ContentQuery {
+    /// Return SKILL.md as stored (frontmatter included) instead of just the
+    /// instructions. The editor needs this; agents want the default.
+    #[serde(default)]
+    raw: bool,
     skill: String,
     #[serde(default = "default_content_path")]
     path: String,
@@ -1065,7 +1069,7 @@ async fn get_content(
         .ok_or_else(|| Error::SkillNotFound(query.skill.clone()))?;
 
     // Special case for SKILL.md - return instructions (markdown after frontmatter)
-    if query.path == "SKILL.md" {
+    if query.path == "SKILL.md" && !query.raw {
         return Ok(skill.instructions.clone());
     }
 

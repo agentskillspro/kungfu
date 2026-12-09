@@ -37,6 +37,20 @@ export interface AuditEntry {
   client_id?: string
 }
 
+/** An entry from the server's audit log (GET /v1/audit/recent) */
+export interface ServerAuditEntry {
+  timestamp: string
+  request_id: string
+  skill_name: string
+  skill_version?: string | null
+  event: string
+  duration_ms?: number | null
+  fuel_consumed?: number | null
+  success: boolean
+  error?: string | null
+  client_id?: string | null
+}
+
 export interface AuditFilter {
   skill_name?: string
   event_type?: AuditEventType

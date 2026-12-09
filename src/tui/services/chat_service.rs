@@ -80,12 +80,12 @@ impl ChatService {
             skill_call: None,
         });
 
-        // Get available skill names
+        // Available skills as "name<TAB>description"
         let skills: Vec<String> = self
             .registry
             .list()
             .iter()
-            .map(|s| s.name.clone())
+            .map(|s| format!("{}\t{}", s.name, s.description))
             .collect();
 
         // Generate response

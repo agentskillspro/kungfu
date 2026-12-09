@@ -1,15 +1,15 @@
 import { ref } from 'vue'
 import { auditApi } from '../api/audit'
-import type { AuditEntry } from '../types/audit'
+import type { ServerAuditEntry } from '../types/audit'
 
 // Global state for audit
-const entries = ref<AuditEntry[]>([])
+const entries = ref<ServerAuditEntry[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 
 export function useAudit() {
   // Load recent audit entries
-  async function loadRecent(limit: number = 50) {
+  async function loadRecent(limit: number = 200) {
     loading.value = true
     error.value = null
     try {

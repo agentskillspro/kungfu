@@ -12,6 +12,7 @@ pub use mock_provider::MockLlmProvider;
 #[async_trait::async_trait]
 pub trait LlmProvider: Send + Sync {
     /// Generate a response to a message
+    /// `skills` holds the loaded skills as "name<TAB>description".
     async fn generate(&self, messages: &[ChatMessage], skills: &[String]) -> ChatResponse;
 
     /// Check if this is a mock provider

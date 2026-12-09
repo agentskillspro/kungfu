@@ -1,0 +1,13 @@
+{
+  "name": "kungfu-screenshots",
+  "private": true,
+  "type": "module",
+  "description": "Regenerate product screenshots and real CLI output for the README and kungfu.claudeskillspro.com",
+  "scripts": {
+    "screenshots": "node capture.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0",
+    "sharp": "^0.33.5"
+  }
+}

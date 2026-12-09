@@ -49,7 +49,9 @@ export class ApiClient {
           .catch(() => ({ error: response.statusText, code: 'UNKNOWN' }))
         throw new Error(error.error || response.statusText)
       }
-      return response.json()
+      // Some endpoints (file content) answer text/plain
+      const type = response.headers.get('content-type') ?? ''
+      return (type.includes('application/json') ? response.json() : response.text()) as Promise<T>
     }
     throw new Error('API key required')
   }

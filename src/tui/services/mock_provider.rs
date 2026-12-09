@@ -1,124 +1,181 @@
-//! Mock LLM provider for demos without API key
+//! Offline stand-in for an LLM, so the TUI works without an API key.
+//!
+//! It answers from the skills actually loaded: it lists them, picks the one
+//! whose name or description best matches the request, and runs the example
+//! skills (echo-wasm, hello-python) when asked.
 
 use super::{ChatMessage, ChatResponse, LlmProvider, MessageRole, SkillCall, SkillCallStatus};
 
-/// Mock LLM provider that simulates responses
-pub struct MockLlmProvider {
-    /// Response templates
-    responses: Vec<MockResponse>,
-}
-
-struct MockResponse {
-    triggers: Vec<&'static str>,
-    response: &'static str,
-    skill_call: Option<(&'static str, &'static str)>, // (skill_name, args_json)
-}
+#[derive(Default)]
+pub struct MockLlmProvider;
 
 impl MockLlmProvider {
     pub fn new() -> Self {
-        Self {
-            responses: vec![
-                MockResponse {
-                    triggers: vec!["echo", "test", "hello"],
-                    response: "I'll use the echo skill to demonstrate.",
-                    skill_call: Some(("demo-echo", r#"{"message": "Hello from KungFu!"}"#)),
-                },
-                MockResponse {
-                    triggers: vec!["weather", "temperature", "forecast"],
-                    response: "Let me check the weather for you using the weather skill.",
-                    skill_call: Some(("weather-lookup", r#"{"city": "San Francisco"}"#)),
-                },
-                MockResponse {
-                    triggers: vec!["calculate", "math", "compute", "add", "multiply"],
-                    response: "I'll calculate that for you.",
-                    skill_call: Some(("calculator", r#"{"expression": "2 + 2 * 10"}"#)),
-                },
-                MockResponse {
-                    triggers: vec!["skill", "list", "available", "what can"],
-                    response: "Here are the available skills:\n\n\
-                        - **demo-echo**: Echoes back the input message\n\
-                        - **echo-wasm**: WASM-based echo skill\n\
-                        - **logger-demo**: Demonstrates logging capabilities\n\n\
-                        Try asking me to use one of these skills!",
-                    skill_call: None,
-                },
-                MockResponse {
-                    triggers: vec!["help", "how", "what"],
-                    response: "I'm the KungFu TUI demo running in **mock mode**.\n\n\
-                        You can:\n\
-                        - Ask me to 'echo something' to see skill invocation\n\
-                        - Ask about the 'weather' to see another skill\n\
-                        - Ask me to 'calculate' a math expression\n\
-                        - Switch to the Skills tab (press 2) to browse and execute skills directly\n\n\
-                        This demo shows how skills are automatically invoked during conversation!",
-                    skill_call: None,
-                },
-            ],
-        }
-    }
-
-    fn find_response(&self, message: &str) -> Option<&MockResponse> {
-        let lower = message.to_lowercase();
-
-        for response in &self.responses {
-            for trigger in &response.triggers {
-                if lower.contains(trigger) {
-                    return Some(response);
-                }
-            }
-        }
-
-        None
-    }
-
-    fn default_response() -> &'static str {
-        "I'm the KungFu demo in mock mode. Try asking me to:\n\
-            - 'Echo hello world'\n\
-            - 'What skills are available?'\n\
-            - 'Calculate 2 + 2'\n\n\
-            Press '2' to switch to the Skills tab and explore available skills!"
+        Self
     }
 }
 
-impl Default for MockLlmProvider {
-    fn default() -> Self {
-        Self::new()
-    }
+fn call(skill: &str, args: serde_json::Value) -> Option<SkillCall> {
+    Some(SkillCall {
+        skill_name: skill.to_string(),
+        arguments: args,
+        result: None,
+        duration_ms: None,
+        status: SkillCallStatus::Pending,
+    })
+}
+
+/// (name, description) pairs from the provider's skill list
+fn parse(skills: &[String]) -> Vec<(&str, &str)> {
+    skills
+        .iter()
+        .map(|s| s.split_once('\t').unwrap_or((s.as_str(), "")))
+        .collect()
+}
+
+/// The skill sharing the most words (4+ letters) with the message.
+fn best_match<'a>(message: &str, skills: &[(&'a str, &'a str)]) -> Option<(&'a str, &'a str)> {
+    let words: Vec<String> = message
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 4)
+        .map(|w| w.trim_end_matches('s').to_string())
+        .collect();
+    skills
+        .iter()
+        .map(|(name, desc)| {
+            let haystack = format!("{} {}", name, desc).to_lowercase();
+            let score = words
+                .iter()
+                .filter(|w| haystack.contains(w.as_str()))
+                .count();
+            (score, (*name, *desc))
+        })
+        .filter(|(score, _)| *score > 0)
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, skill)| skill)
 }
 
 #[async_trait::async_trait]
 impl LlmProvider for MockLlmProvider {
-    async fn generate(&self, messages: &[ChatMessage], _skills: &[String]) -> ChatResponse {
-        // Get the last user message
-        let last_user_message = messages
+    async fn generate(&self, messages: &[ChatMessage], skills: &[String]) -> ChatResponse {
+        let message = messages
             .iter()
             .rev()
             .find(|m| m.role == MessageRole::User)
             .map(|m| m.content.as_str())
             .unwrap_or("");
+        let lower = message.to_lowercase();
+        let skills = parse(skills);
+        let has = |name: &str| skills.iter().any(|(n, _)| *n == name);
 
-        if let Some(mock_response) = self.find_response(last_user_message) {
-            let skill_call = mock_response.skill_call.map(|(name, args)| SkillCall {
-                skill_name: name.to_string(),
-                arguments: serde_json::from_str(args).unwrap_or(serde_json::Value::Null),
-                result: None,
-                duration_ms: None,
-                status: SkillCallStatus::Pending,
-            });
-
-            ChatResponse {
-                content: mock_response.response.to_string(),
-                skill_call,
-            }
-        } else {
-            ChatResponse {
-                content: Self::default_response().to_string(),
+        if skills.is_empty() {
+            return ChatResponse {
+                content: "No skills are loaded. Point --skills-dir at a folder of skills, \
+                          or run `kungfu serve` once to create ./skills with examples."
+                    .into(),
                 skill_call: None,
+            };
+        }
+
+        if [
+            "list",
+            "available",
+            "which skills",
+            "what skills",
+            "what can",
+        ]
+        .iter()
+        .any(|t| lower.contains(t))
+            && best_match(message, &skills).is_none_or(|_| lower.contains("skills"))
+        {
+            let mut content = format!("{} skills are loaded:\n\n", skills.len());
+            for (name, desc) in &skills {
+                content.push_str(&format!("- {}: {}\n", name, desc));
             }
+            return ChatResponse {
+                content,
+                skill_call: None,
+            };
+        }
+
+        if lower.starts_with("echo") && has("echo-wasm") {
+            let text = message[4..].trim();
+            return ChatResponse {
+                content: "Running echo-wasm in the WebAssembly sandbox.".into(),
+                skill_call: call(
+                    "echo-wasm",
+                    serde_json::json!({ "message": if text.is_empty() { "hello" } else { text } }),
+                ),
+            };
+        }
+
+        if (lower.contains("greet") || lower.starts_with("hello") || lower.starts_with("hi "))
+            && has("hello-python")
+        {
+            return ChatResponse {
+                content: "Running hello-python.".into(),
+                skill_call: call("hello-python", serde_json::json!({ "name": "there" })),
+            };
+        }
+
+        if let Some((name, desc)) = best_match(message, &skills) {
+            return ChatResponse {
+                content: format!(
+                    "{} fits this: {}\n\nIn a real session the model would now load its \
+                     instructions. (Mock mode: no LLM is connected.)",
+                    name, desc
+                ),
+                skill_call: None,
+            };
+        }
+
+        ChatResponse {
+            content: "Mock mode (no LLM connected). Try:\n\
+                      - 'Which skills are available?'\n\
+                      - 'Echo hello world' (runs echo-wasm in the sandbox)\n\
+                      - a task, e.g. 'write release notes for this diff'\n\n\
+                      Press 2 for the Skills tab. Set OPENAI_API_KEY (or --api-base-url) \
+                      for real answers."
+                .into(),
+            skill_call: None,
         }
     }
 
     fn is_mock(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(text: &str) -> ChatResponse {
+        let skills = vec![
+            "summarize-changes\tTurn a diff or a list of commits into release notes".to_string(),
+            "echo-wasm\tEcho a message back with its length".to_string(),
+        ];
+        let messages = vec![ChatMessage {
+            role: MessageRole::User,
+            content: text.into(),
+            skill_call: None,
+        }];
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(MockLlmProvider::new().generate(&messages, &skills))
+    }
+
+    #[test]
+    fn answers_from_loaded_skills() {
+        assert!(ask("which skills are available?")
+            .content
+            .contains("summarize-changes"));
+        assert!(ask("write release notes for this diff")
+            .content
+            .contains("summarize-changes fits"));
+        let echo = ask("echo hi there");
+        assert_eq!(echo.skill_call.unwrap().arguments["message"], "hi there");
+        assert!(!ask("anything").content.contains("weather"));
     }
 }
