@@ -196,3 +196,112 @@ fn scan_strict_blocks_critical_package_and_leaves_nothing() {
     let staging = state.path().join("data/skills/.staging");
     assert!(!staging.exists() || std::fs::read_dir(&staging).unwrap().next().is_none());
 }
+
+#[tokio::test]
+async fn installed_packages_are_served() {
+    let reg = tempfile::tempdir().unwrap();
+    build_registry(&repo_path("starter"), reg.path());
+    let url = format!("file://{}", reg.path().display());
+
+    // Install with the CLI into a data dir...
+    let state = tempfile::tempdir().unwrap();
+    assert!(run(state.path(), &url, &["update"]).status.success());
+    let out = run(state.path(), &url, &["install", "echo-wasm"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // ...and a server using that data dir serves and runs it
+    let skills = tempfile::tempdir().unwrap();
+    let data = state.path().join("data");
+    let server = common::TestServer::start_with(
+        skills.path(),
+        &[],
+        &[("KUNGFU_DATA_DIR", data.to_str().unwrap())],
+    );
+    let resp: serde_json::Value = reqwest::Client::new()
+        .post(server.url("/v1/skills/execute"))
+        .json(&serde_json::json!({ "skill_name": "echo-wasm", "arguments": { "message": "hi" } }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(resp["output"]["echoed"], "hi", "{resp}");
+}
+
+#[tokio::test]
+async fn registry_added_in_the_ui_is_used_and_saved() {
+    let reg = tempfile::tempdir().unwrap();
+    build_registry(&repo_path("starter"), reg.path());
+    let cfg_dir = tempfile::tempdir().unwrap();
+    let cfg = cfg_dir.path().join("kungfu.toml");
+    std::fs::write(&cfg, "# my settings\n[scan]\nenforce = \"warn\"\n").unwrap();
+
+    let skills = tempfile::tempdir().unwrap();
+    let server = common::TestServer::start_with(
+        skills.path(),
+        &[],
+        &[("KUNGFU_CONFIG", cfg.to_str().unwrap())],
+    );
+    let client = reqwest::Client::new();
+    let added: serde_json::Value = client
+        .post(server.url("/v1/registries"))
+        .json(&serde_json::json!({ "name": "team", "url": format!("file://{}", reg.path().display()) }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(added["saved_to"].is_string(), "{added}");
+    let saved = std::fs::read_to_string(&cfg).unwrap();
+    assert!(saved.contains("name = \"team\""), "{saved}");
+    assert!(
+        saved.contains("enforce = \"warn\""),
+        "kept other settings: {saved}"
+    );
+
+    // update/search/install see the new registry without a restart
+    let update = client
+        .post(server.url("/v1/registries/update"))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        update.status().is_success(),
+        "{}",
+        update.text().await.unwrap()
+    );
+    let found: serde_json::Value = client
+        .get(server.url("/v1/packages/search?q=hello"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(found.to_string().contains("hello-python"), "{found}");
+    let installed = client
+        .post(server.url("/v1/packages/install"))
+        .json(&serde_json::json!({ "name": "hello-python" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        installed.status().is_success(),
+        "{}",
+        installed.text().await.unwrap()
+    );
+    let skills_now: serde_json::Value = client
+        .get(server.url("/v1/skills"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        skills_now.to_string().contains("hello-python"),
+        "{skills_now}"
+    );
+}

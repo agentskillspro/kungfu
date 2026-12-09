@@ -756,6 +756,7 @@ async fn run() -> Result<()> {
                 cors_origins,
                 insecure_no_auth,
                 trust_proxy,
+                config_path: config_path.clone(),
             })
             .await?;
         }
@@ -938,7 +939,7 @@ async fn run() -> Result<()> {
                 }
             } else {
                 // Install with dependencies (uses the skill name)
-                match pm.install_with_deps(&skill_ref.name).await {
+                match pm.install_with_deps(&skill_ref, version).await {
                     Ok(results) => {
                         let installed: Vec<_> =
                             results.iter().filter(|r| !r.already_installed).collect();
@@ -1233,51 +1234,6 @@ async fn run() -> Result<()> {
 }
 
 /// Handle registry subcommands
-/// Edit the config file as raw TOML so keys the user never set are not
-/// written out with their defaults. Returns the path that was written.
-fn edit_config_file(
-    loaded_from: Option<&Path>,
-    edit: impl FnOnce(&mut toml::Table) -> Result<()>,
-) -> Result<PathBuf> {
-    let path = loaded_from
-        .map(Path::to_path_buf)
-        .unwrap_or_else(config::default_config_path);
-    let mut table: toml::Table = if path.is_file() {
-        std::fs::read_to_string(&path)?
-            .parse()
-            .map_err(|e| Error::Config(format!("invalid config {}: {}", path.display(), e)))?
-    } else {
-        toml::Table::new()
-    };
-    edit(&mut table)?;
-    // Round-trip through Config so a bad edit can't leave an unloadable file.
-    let text = toml::to_string_pretty(&table)
-        .map_err(|e| Error::Config(format!("cannot serialise config: {}", e)))?;
-    toml::from_str::<Config>(&text)
-        .map_err(|e| Error::Config(format!("edit would produce an invalid config: {}", e)))?;
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&path, text)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // The file may now hold tokens.
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(path)
-}
-
-fn registry_array(table: &mut toml::Table) -> Result<&mut Vec<toml::Value>> {
-    table
-        .entry("registry")
-        .or_insert_with(|| toml::Value::Array(Vec::new()))
-        .as_array_mut()
-        .ok_or_else(|| {
-            Error::Config("`registry` in the config file must be an array of tables".into())
-        })
-}
-
 fn set_auth_value(table: &mut toml::Table, path: &[&str], value: Option<String>) -> Result<()> {
     let mut current = table;
     for key in &path[..path.len() - 1] {
@@ -1409,8 +1365,8 @@ async fn handle_registry_command(
             let value = toml::Value::try_from(&entry)
                 .map_err(|e| Error::Config(format!("cannot serialise registry: {}", e)))?;
             let name = entry.name.clone();
-            let path = edit_config_file(config_path, |table| {
-                let registries = registry_array(table)?;
+            let path = config::edit_config_file(config_path, |table| {
+                let registries = config::registry_array(table)?;
                 if registries
                     .iter()
                     .any(|r| r.get("name").and_then(|n| n.as_str()) == Some(name.as_str()))
@@ -1435,8 +1391,8 @@ async fn handle_registry_command(
         }
 
         RegistryCommands::Remove { name } => {
-            let path = edit_config_file(config_path, |table| {
-                let registries = registry_array(table)?;
+            let path = config::edit_config_file(config_path, |table| {
+                let registries = config::registry_array(table)?;
                 let before = registries.len();
                 registries
                     .retain(|r| r.get("name").and_then(|n| n.as_str()) != Some(name.as_str()));
@@ -1522,13 +1478,13 @@ fn handle_auth_command(
     match cmd {
         AuthCommands::Github { token, remove } => {
             if remove {
-                let path = edit_config_file(config_path, |t| {
+                let path = config::edit_config_file(config_path, |t| {
                     set_auth_value(t, &["auth", "github_token"], None)
                 })?;
                 println!("Removed GitHub token from {}", path.display());
                 audit::log_auth_change("github token removed");
             } else if let Some(t) = token {
-                let path = edit_config_file(config_path, |table| {
+                let path = config::edit_config_file(config_path, |table| {
                     set_auth_value(table, &["auth", "github_token"], Some(t))
                 })?;
                 println!("Saved GitHub token to {} (mode 600)", path.display());
@@ -1560,13 +1516,13 @@ fn handle_auth_command(
 
         AuthCommands::ApiKey { name, key, remove } => {
             if remove {
-                let path = edit_config_file(config_path, |t| {
+                let path = config::edit_config_file(config_path, |t| {
                     set_auth_value(t, &["auth", "api_keys", &name], None)
                 })?;
                 println!("Removed API key '{}' from {}", name, path.display());
                 audit::log_auth_change(&format!("api key '{}' removed", name));
             } else if let Some(k) = key {
-                let path = edit_config_file(config_path, |t| {
+                let path = config::edit_config_file(config_path, |t| {
                     set_auth_value(t, &["auth", "api_keys", &name], Some(k))
                 })?;
                 println!("Saved API key '{}' to {} (mode 600)", name, path.display());

@@ -576,3 +576,48 @@ impl AgentConfig {
         }
     }
 }
+
+/// Edit the config file as raw TOML so keys the user never set are not
+/// written out with their defaults. Returns the path that was written.
+pub fn edit_config_file(
+    loaded_from: Option<&Path>,
+    edit: impl FnOnce(&mut toml::Table) -> Result<()>,
+) -> Result<PathBuf> {
+    let path = loaded_from
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_config_path);
+    let mut table: toml::Table = if path.is_file() {
+        std::fs::read_to_string(&path)?
+            .parse()
+            .map_err(|e| Error::Config(format!("invalid config {}: {}", path.display(), e)))?
+    } else {
+        toml::Table::new()
+    };
+    edit(&mut table)?;
+    // Round-trip through Config so a bad edit can't leave an unloadable file.
+    let text = toml::to_string_pretty(&table)
+        .map_err(|e| Error::Config(format!("cannot serialise config: {}", e)))?;
+    toml::from_str::<Config>(&text)
+        .map_err(|e| Error::Config(format!("edit would produce an invalid config: {}", e)))?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The file may now hold tokens.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(path)
+}
+
+pub fn registry_array(table: &mut toml::Table) -> Result<&mut Vec<toml::Value>> {
+    table
+        .entry("registry")
+        .or_insert_with(|| toml::Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| {
+            Error::Config("`registry` in the config file must be an array of tables".into())
+        })
+}

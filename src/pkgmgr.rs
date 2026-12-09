@@ -397,6 +397,18 @@ pub fn create_skill_zip(skill_dir: &Path) -> Result<Vec<u8>> {
     Ok(cursor.into_inner())
 }
 
+/// Whether two URLs share scheme, host and port.
+fn same_origin(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
+        (Ok(a), Ok(b)) => {
+            a.scheme() == b.scheme()
+                && a.host_str() == b.host_str()
+                && a.port_or_known_default() == b.port_or_known_default()
+        }
+        _ => false,
+    }
+}
+
 /// Resolve a registry-relative URL (`packages/x.zip`) against the registry's
 /// base URL. Absolute URLs are returned unchanged.
 fn resolve_registry_url(base: &str, url: &str) -> String {
@@ -577,7 +589,17 @@ impl PackageManager {
                 ))
             });
         }
-        let response = self.authenticated_get(registry, url).await?;
+        // Registry credentials go only to the registry's own origin; a
+        // package hosted elsewhere is fetched without them.
+        let response = if same_origin(&registry.url, url) {
+            self.authenticated_get(registry, url).await?
+        } else {
+            self.client
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| Error::Internal(format!("Request failed: {}", e)))?
+        };
         if !response.status().is_success() {
             return Err(Error::Internal(format!(
                 "Registry '{}' returned {} for {}",
@@ -1395,12 +1417,20 @@ impl PackageManager {
     }
 
     /// Install a skill
-    pub async fn install(&self, name: &str, _version: Option<&str>) -> Result<InstallResult> {
+    pub async fn install(&self, name: &str, version: Option<&str>) -> Result<InstallResult> {
         // Get skill info - try async search for skills.sh first
         let entry = self
             .info_async(name)
             .await?
             .ok_or_else(|| Error::SkillNotFound(name.to_string()))?;
+        if let Some(wanted) = version {
+            if wanted.trim_start_matches('v') != entry.version {
+                return Err(Error::Validation(format!(
+                    "{} {} is not in the registry (it has {}). kungfu installs the version the registry index lists",
+                    entry.name, wanted, entry.version
+                )));
+            }
+        }
 
         // Check if already installed
         if let Some(installed) = self.get_installed(name)? {
@@ -1686,12 +1716,20 @@ impl PackageManager {
     pub async fn install_ref(
         &self,
         skill_ref: &SkillRef,
-        _version: Option<&str>,
+        version: Option<&str>,
     ) -> Result<InstallResult> {
         // Get skill info with optional registry filter
         let entry = self
             .info_ref(skill_ref)?
             .ok_or_else(|| Error::SkillNotFound(skill_ref.name.clone()))?;
+        if let Some(wanted) = version {
+            if wanted.trim_start_matches('v') != entry.version {
+                return Err(Error::Validation(format!(
+                    "{} {} is not in the registry (it has {}). kungfu installs the version the registry index lists",
+                    entry.name, wanted, entry.version
+                )));
+            }
+        }
 
         // Check if already installed
         if let Some(installed) = self.get_installed(&entry.name)? {
@@ -1964,7 +2002,15 @@ impl PackageManager {
     }
 
     /// Install a skill with all its dependencies
-    pub async fn install_with_deps(&self, name: &str) -> Result<Vec<InstallResult>> {
+    /// Install a skill and its dependencies. The skill itself keeps the
+    /// registry and version the user asked for; dependencies come from
+    /// whichever registry lists them first.
+    pub async fn install_with_deps(
+        &self,
+        skill_ref: &SkillRef,
+        version: Option<&str>,
+    ) -> Result<Vec<InstallResult>> {
+        let name = skill_ref.name.as_str();
         // Resolve dependencies
         let deps = self.resolve_dependencies(name)?;
 
@@ -1985,11 +2031,15 @@ impl PackageManager {
             }]);
         }
 
-        // Install each dependency in order
+        // Install each dependency in order, then the skill itself
         let mut results = Vec::new();
         for dep in &to_install {
-            println!("Installing dependency: {}", dep);
-            let result = self.install(dep, None).await?;
+            let result = if dep == name {
+                self.install_ref(skill_ref, version).await?
+            } else {
+                println!("Installing dependency: {}", dep);
+                self.install(dep, None).await?
+            };
             results.push(result);
         }
 
@@ -2054,4 +2104,25 @@ pub struct InstalledSkill {
     pub pinned: bool,
     /// Which registry this skill was installed from
     pub source_registry: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_origin;
+
+    #[test]
+    fn credentials_stay_on_the_registry_origin() {
+        let reg = "https://skills.example.internal/registry";
+        assert!(same_origin(
+            reg,
+            "https://skills.example.internal/packages/a.zip"
+        ));
+        assert!(same_origin(reg, "https://skills.example.internal:443/x"));
+        assert!(!same_origin(reg, "https://cdn.example.net/a.zip"));
+        assert!(!same_origin(reg, "http://skills.example.internal/a.zip"));
+        assert!(!same_origin(
+            reg,
+            "https://skills.example.internal.evil.net/a.zip"
+        ));
+    }
 }

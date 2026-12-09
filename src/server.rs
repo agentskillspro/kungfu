@@ -91,12 +91,16 @@ pub struct ServerConfig {
     pub insecure_no_auth: bool,
     /// Rate-limit by X-Forwarded-For / X-Real-IP instead of the peer address
     pub trust_proxy: bool,
+    /// The loaded config file, if any (registry changes are written here)
+    pub config_path: Option<PathBuf>,
 }
 
 /// Shared application state
 struct AppState {
     /// Take the client address from X-Forwarded-For (--trust-proxy)
     trust_proxy: bool,
+    /// Config file that registry changes made in the UI are saved to
+    config_path: Option<PathBuf>,
     registry: SkillRegistry,
     runtime: WasmRuntime,
     config: Config,
@@ -211,6 +215,7 @@ pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router>
 
     let state = Arc::new(AppState {
         trust_proxy: false,
+        config_path: None,
         registry,
         runtime,
         config: config.clone(),
@@ -335,6 +340,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     let config_clone = server_config.config.clone();
     let state = Arc::new(AppState {
         trust_proxy: server_config.trust_proxy,
+        config_path: server_config.config_path,
         registry,
         runtime,
         config: server_config.config,
@@ -346,6 +352,18 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         pkgmgr: parking_lot::RwLock::new(PackageManager::from_config(&config_clone).ok()),
         scan_store,
     });
+
+    // Serve installed packages too (a skill in the skills directory with the
+    // same name takes precedence).
+    if let Some(pm) = state.pkgmgr.read().as_ref() {
+        if let Ok(installed) = pm.list_installed() {
+            for pkg in installed {
+                if state.registry.get(&pkg.name).is_none() {
+                    register_installed(&state, pm, &pkg.name, &pkg.version);
+                }
+            }
+        }
+    }
 
     // Build protected API routes (require auth if API key is set)
     let mut api_routes = Router::new()
@@ -2191,7 +2209,7 @@ async fn search_packages(
     Query(query): Query<SearchQuery>,
 ) -> std::result::Result<Json<SearchPackagesResponse>, (StatusCode, Json<serde_json::Value>)> {
     // Create a fresh PackageManager for async search
-    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
+    let pkgmgr = fresh_pkgmgr(&state).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
@@ -2226,13 +2244,31 @@ struct InstallPackageRequest {
     install_deps: bool,
 }
 
+/// A package manager for one operation, using the registries as they are
+/// now (including ones added or removed in the UI since startup).
+fn fresh_pkgmgr(state: &AppState) -> Result<PackageManager> {
+    let mut config = state.config.clone();
+    if let Some(pm) = state.pkgmgr.read().as_ref() {
+        config.registry = pm.list_registries().into_iter().cloned().collect();
+    }
+    PackageManager::from_config(&config)
+}
+
+/// Make an installed package servable straight away.
+fn register_installed(state: &AppState, pkgmgr: &PackageManager, name: &str, version: &str) {
+    let dir = pkgmgr.skills_dir().join(name).join(version);
+    if let Err(e) = state.registry.load_and_add(&dir) {
+        warn!(skill = %name, "Installed, but could not load it: {}", e);
+    }
+}
+
 /// Install a package
 async fn install_package(
     State(state): State<Arc<AppState>>,
     Json(req): Json<InstallPackageRequest>,
 ) -> std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     // Create a fresh PackageManager for async operation
-    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
+    let pkgmgr = fresh_pkgmgr(&state).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
@@ -2240,12 +2276,16 @@ async fn install_package(
     })?;
 
     let result = if req.install_deps {
-        let results = pkgmgr.install_with_deps(&req.name).await.map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-        })?;
+        let skill_ref = crate::pkgmgr::parse_skill_ref(&req.name);
+        let results = pkgmgr
+            .install_with_deps(&skill_ref, req.version.as_deref())
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e.to_string() })),
+                )
+            })?;
         // Return the main package result (last one installed)
         results.into_iter().last().ok_or_else(|| {
             (
@@ -2265,9 +2305,11 @@ async fn install_package(
             })?
     };
 
+    register_installed(&state, &pkgmgr, &result.name, &result.version);
+
     // Optionally scan after install
     let scan_result = if req.scan_after_install && !result.already_installed {
-        let skill_path = pkgmgr.skills_dir().join(&result.name);
+        let skill_path = pkgmgr.skills_dir().join(&result.name).join(&result.version);
         match security_scan_skill(&skill_path) {
             Ok(scan) => {
                 if let Some(ref store) = state.scan_store {
@@ -2407,16 +2449,51 @@ async fn add_registry_endpoint(
         )
     })?;
 
+    let entry = toml::Value::try_from(&config).ok();
     pkgmgr.add_registry(config).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+    drop(pkgmgr_guard);
 
-    Ok(Json(
+    // Persist, so the registry is still there after a restart
+    let name = req.name.clone();
+    let saved = entry
+        .ok_or_else(|| Error::Config("cannot serialise registry".into()))
+        .and_then(|entry| {
+            crate::config::edit_config_file(state.config_path.as_deref(), |table| {
+                let registries = crate::config::registry_array(table)?;
+                registries
+                    .retain(|r| r.get("name").and_then(|n| n.as_str()) != Some(name.as_str()));
+                registries.push(entry);
+                Ok(())
+            })
+        });
+
+    Ok(Json(persisted_response(
         serde_json::json!({ "success": true, "name": req.name }),
-    ))
+        saved,
+    )))
+}
+
+/// Add where a registry change was saved (or why it wasn't) to a response.
+fn persisted_response(mut body: serde_json::Value, saved: Result<PathBuf>) -> serde_json::Value {
+    match saved {
+        Ok(path) => body["saved_to"] = serde_json::json!(path.display().to_string()),
+        Err(e) => {
+            warn!(
+                "Registry change applies until restart; saving it failed: {}",
+                e
+            );
+            body["warning"] = serde_json::json!(format!(
+                "applies until the server restarts; could not save it to the config file: {}",
+                e
+            ));
+        }
+    }
+    body
 }
 
 /// Remove a registry
@@ -2438,8 +2515,17 @@ async fn remove_registry_endpoint(
             Json(serde_json::json!({ "error": e.to_string() })),
         )
     })?;
+    drop(pkgmgr_guard);
 
-    Ok(Json(serde_json::json!({ "success": true })))
+    let saved = crate::config::edit_config_file(state.config_path.as_deref(), |table| {
+        crate::config::registry_array(table)?
+            .retain(|r| r.get("name").and_then(|n| n.as_str()) != Some(name.as_str()));
+        Ok(())
+    });
+    Ok(Json(persisted_response(
+        serde_json::json!({ "success": true }),
+        saved,
+    )))
 }
 
 /// Sync a single registry
@@ -2447,7 +2533,7 @@ async fn update_single_registry(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
+    let pkgmgr = fresh_pkgmgr(&state).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
@@ -2470,7 +2556,7 @@ async fn update_single_registry(
 async fn update_all_registries(
     State(state): State<Arc<AppState>>,
 ) -> std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
+    let pkgmgr = fresh_pkgmgr(&state).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
@@ -2547,7 +2633,7 @@ async fn upgrade_packages(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UpgradeRequest>,
 ) -> std::result::Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let pkgmgr = PackageManager::from_config(&state.config).map_err(|e| {
+    let pkgmgr = fresh_pkgmgr(&state).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("Package manager init failed: {}", e) })),
