@@ -5,44 +5,34 @@ use std::path::{Component, Path, PathBuf};
 use crate::error::{Error, Result};
 
 /// Join an untrusted relative path onto `root`, refusing anything that could
-/// resolve outside it: absolute paths, `..` components, and symlinks that
-/// point out of `root`.
+/// resolve outside it: absolute paths, `..` components, and symlinks.
+///
+/// Every component under `root` is checked with `symlink_metadata`, so a
+/// symlink is rejected whether or not its target exists (a dangling link
+/// would otherwise let a later write create a file anywhere). Skills have no
+/// need for symlinks; packages that contain them are rejected at install.
 pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf> {
-    let rel_path = Path::new(rel);
-    for component in rel_path.components() {
+    let reject = || {
+        Error::Validation(format!(
+            "path must stay inside the skill directory: {:?}",
+            rel
+        ))
+    };
+
+    let mut joined = root.to_path_buf();
+    for component in Path::new(rel).components() {
         match component {
-            Component::Normal(_) | Component::CurDir => {}
-            _ => {
-                return Err(Error::Validation(format!(
-                    "path must stay inside the skill directory: {:?}",
-                    rel
-                )))
+            Component::Normal(part) => {
+                joined.push(part);
+                match std::fs::symlink_metadata(&joined) {
+                    Ok(meta) if meta.file_type().is_symlink() => return Err(reject()),
+                    _ => {}
+                }
             }
+            Component::CurDir => {}
+            _ => return Err(reject()),
         }
     }
-
-    let joined = root.join(rel_path);
-
-    // Resolve symlinks for whatever part of the path already exists and make
-    // sure it is still under the (resolved) root.
-    let canonical_root = root.canonicalize()?;
-    let mut existing = joined.as_path();
-    while !existing.exists() {
-        match existing.parent() {
-            Some(parent) => existing = parent,
-            None => break,
-        }
-    }
-    if existing.exists() {
-        let resolved = existing.canonicalize()?;
-        if !resolved.starts_with(&canonical_root) {
-            return Err(Error::Validation(format!(
-                "path must stay inside the skill directory: {:?}",
-                rel
-            )));
-        }
-    }
-
     Ok(joined)
 }
 
@@ -63,6 +53,17 @@ mod tests {
                 "{bad} should be rejected"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("not-created-yet");
+        std::os::unix::fs::symlink(&target, dir.path().join("file")).unwrap();
+        assert!(safe_join(dir.path(), "file").is_err());
+        assert!(!target.exists());
     }
 
     #[cfg(unix)]

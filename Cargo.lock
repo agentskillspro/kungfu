@@ -1934,6 +1934,7 @@ dependencies = [
  "dirs 5.0.1",
  "gethostname",
  "hex",
+ "libc",
  "lru",
  "metrics",
  "metrics-exporter-prometheus",

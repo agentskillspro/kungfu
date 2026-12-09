@@ -117,6 +117,9 @@ pub async fn run_script(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Own process group, so the whole tree can be stopped (see kill_group).
+    #[cfg(unix)]
+    cmd.process_group(0);
     for key in INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
@@ -144,9 +147,17 @@ pub async fn run_script(
     };
     let stdout = read_capped(child.stdout.take());
     let stderr = read_capped(child.stderr.take());
+    let pid = child.id();
 
     let run = async {
-        let ((), stdout, stderr, status) = tokio::join!(writer, stdout, stderr, child.wait());
+        // When the script exits, stop anything it left running in its
+        // process group; that also closes the pipes so the readers finish.
+        let wait = async {
+            let status = child.wait().await;
+            kill_group(pid);
+            status
+        };
+        let ((), stdout, stderr, status) = tokio::join!(writer, stdout, stderr, wait);
         (stdout, stderr, status)
     };
 
@@ -164,8 +175,8 @@ pub async fn run_script(
             })
         }
         Err(_) => {
-            // The join future (and with it the child handle) is gone; make
-            // sure the process is too.
+            // Stop the script and everything it started.
+            kill_group(pid);
             let _ = child.start_kill();
             let _ = child.wait().await;
             Ok(ScriptOutput {
@@ -178,6 +189,21 @@ pub async fn run_script(
             })
         }
     }
+}
+
+/// Kill a script's whole process group (Unix). On other platforms only the
+/// script itself is killed, via `kill_on_drop`/`start_kill`.
+fn kill_group(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
+        // SAFETY: kill(2) with a negative pid signals the process group the
+        // script was placed in by process_group(0); no memory is involved.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
 }
 
 /// Read a stream to the end, keeping at most `MAX_OUTPUT_BYTES` (the rest is
@@ -275,6 +301,67 @@ pub async fn execute_script(
     };
 
     Ok(ExecuteResult::success(output_value).with_metadata(metadata))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    async fn spawned_child_pid(script: &str, timeout: Duration) -> (ScriptOutput, i32) {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("child.pid");
+        std::fs::write(
+            dir.path().join("s.sh"),
+            script.replace("PIDFILE", pidfile.to_str().unwrap()),
+        )
+        .unwrap();
+        let out = run_script(dir.path(), "s.sh", ScriptType::Bash, &[], b"", &[], timeout)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        (out, pid)
+    }
+
+    #[tokio::test]
+    async fn timeout_kills_the_whole_process_tree() {
+        let (out, child) = spawned_child_pid(
+            "sleep 300 &\necho $! > PIDFILE\nsleep 300\n",
+            Duration::from_millis(500),
+        )
+        .await;
+        assert!(out.timed_out);
+        assert!(
+            !alive(child),
+            "background child {child} survived the timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn leftover_children_are_stopped_when_the_script_exits() {
+        let started = Instant::now();
+        let (out, child) = spawned_child_pid(
+            "sleep 300 &\necho $! > PIDFILE\necho done\n",
+            Duration::from_secs(20),
+        )
+        .await;
+        assert!(out.success, "{out:?}");
+        assert_eq!(out.stdout.trim(), "done");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited for the background child"
+        );
+        assert!(!alive(child), "background child {child} survived");
+    }
 }
 
 /// Check if required dependencies are available
