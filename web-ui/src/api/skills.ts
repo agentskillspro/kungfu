@@ -37,6 +37,11 @@ export const skillsApi = {
     return apiClient.post('/v1/skills', payload)
   },
 
+  // Delete one file from a skill
+  async deleteFile(name: string, path: string): Promise<{ deleted: string }> {
+    return apiClient.delete(`/v1/skills/${encodeURIComponent(name)}/files?path=${encodeURIComponent(path)}`)
+  },
+
   // Update skill content
   async updateContent(name: string, payload: UpdateContentPayload): Promise<{ path: string; updated: boolean; bytes_written: number }> {
     return apiClient.put(`/v1/skills/${encodeURIComponent(name)}/content`, payload)

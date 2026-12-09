@@ -534,3 +534,32 @@ async fn serves_https_with_a_certificate() {
     let resp = client.get(url).send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn deleting_skill_files() {
+    let skills = fixture_skills(&["hello-python"]);
+    std::fs::write(skills.path().join("hello-python/notes.md"), "x").unwrap();
+    let server = TestServer::start(skills.path());
+    let client = Client::new();
+    let del = |path: &str| {
+        client
+            .delete(server.url("/v1/skills/hello-python/files"))
+            .query(&[("path", path)])
+            .send()
+    };
+
+    assert_eq!(del("notes.md").await.unwrap().status(), StatusCode::OK);
+    assert!(!skills.path().join("hello-python/notes.md").exists());
+    assert_eq!(
+        del("SKILL.md").await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        del("../../etc/passwd").await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        del("missing.txt").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}

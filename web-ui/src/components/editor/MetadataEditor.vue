@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 interface SkillMetadata {
   name: string
@@ -23,6 +23,11 @@ const emit = defineEmits<{
 }>()
 
 const local = ref<SkillMetadata>({ ...props.modelValue })
+const runtimeLabel = computed(() =>
+  ({ script: 'script (Python/Bash)', wasm: 'WebAssembly (sandboxed)', none: 'instructions only' })[
+    local.value.runtime_type ?? 'none'
+  ],
+)
 const tagsInput = ref(props.modelValue.tags?.join(', ') || '')
 
 // Parse input schema for display
@@ -92,11 +97,6 @@ function emitUpdate() {
   emit('update:modelValue', { ...local.value })
 }
 
-const runtimeOptions = [
-  { value: 'script', label: 'Script (Python/Bash)' },
-  { value: 'wasm', label: 'WebAssembly' },
-  { value: 'none', label: 'None (Prompt only)' },
-]
 </script>
 
 <template>
@@ -165,46 +165,20 @@ const runtimeOptions = [
       </div>
     </div>
 
-    <!-- Execution Config -->
+    <!-- How it runs (detected, not configured here) -->
     <div class="card">
-      <div class="card-header">Execution Configuration</div>
-      <div class="card-body space-y-4">
-        <div>
-          <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary);">Runtime Type</label>
-          <select
-            :value="local.runtime_type || 'script'"
-            @change="updateField('runtime_type', ($event.target as HTMLSelectElement).value as 'script' | 'wasm' | 'none')"
-            class="input"
-          >
-            <option v-for="opt in runtimeOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-
-        <div v-if="local.runtime_type === 'script'">
-          <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary);">Command</label>
-          <input
-            type="text"
-            :value="local.command || ''"
-            @input="updateField('command', ($event.target as HTMLInputElement).value)"
-            class="input font-mono text-sm"
-            placeholder="python main.py"
-          />
-          <p class="mt-1 text-xs" style="color: var(--text-muted);">The command to execute the skill</p>
-        </div>
-
-        <div>
-          <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary);">Timeout (seconds)</label>
-          <input
-            type="number"
-            :value="local.timeout || 30"
-            @input="updateField('timeout', parseInt(($event.target as HTMLInputElement).value) || 30)"
-            class="input"
-            min="1"
-            max="300"
-          />
-        </div>
+      <div class="card-header">How it runs</div>
+      <div class="card-body space-y-2 text-sm" style="color: var(--text-secondary);">
+        <p>
+          Runtime: <strong>{{ runtimeLabel }}</strong>, detected from the skill's files
+          (<code>scripts/*.py|.sh</code> means script, <code>skill.wasm</code> means WebAssembly,
+          otherwise instructions only).
+        </p>
+        <p>
+          The script that runs is <code>scripts/main.*</code> (or the one named by
+          <code>execution.command</code> in <code>skill.json</code>). The time limit is set by the
+          server (<code>[runtime] timeout_ms</code>).
+        </p>
       </div>
     </div>
 

@@ -384,6 +384,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/skills/:name", delete(delete_skill))
         .route("/skills/:name/content", put(update_skill_content))
         .route("/skills/:name/files", get(list_skill_files))
+        .route("/skills/:name/files", delete(delete_skill_file))
         // Version management routes
         .route("/skills/:name/versions", get(list_skill_versions))
         .route("/skills/:name/versions", post(create_skill_version))
@@ -1772,6 +1773,43 @@ async fn update_skill_content(
         updated: true,
         bytes_written: bytes,
     }))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    path: String,
+}
+
+/// DELETE /v1/skills/{name}/files?path=... - Delete one file from a skill
+async fn delete_skill_file(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Query(query): Query<FileQuery>,
+) -> std::result::Result<Json<serde_json::Value>, Error> {
+    let skill = state
+        .registry
+        .get(&name)
+        .ok_or_else(|| Error::SkillNotFound(name.clone()))?;
+    if query.path.trim_start_matches("./") == "SKILL.md" {
+        return Err(Error::Validation(
+            "SKILL.md can't be deleted; delete the skill instead".into(),
+        ));
+    }
+    let file_path = crate::fsutil::safe_join(&skill.path, &query.path)?;
+    if !file_path.is_file() {
+        return Err(Error::SkillNotFound(format!("{}: {}", name, query.path)));
+    }
+    std::fs::remove_file(&file_path)?;
+    state.registry.force_reload(&name)?;
+    audit(
+        &state,
+        &name,
+        AuditEvent::SkillUpdated,
+        None,
+        true,
+        Some(format!("deleted {}", query.path)),
+    );
+    Ok(Json(serde_json::json!({ "deleted": query.path })))
 }
 
 /// GET /v1/skills/{name}/files - List all files in a skill

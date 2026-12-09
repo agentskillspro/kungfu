@@ -10,7 +10,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'rollback', version: string): void
 }>()
 
 const versions = ref<SkillVersion[]>([])
@@ -55,19 +54,6 @@ async function createVersion() {
     console.error('Error creating version:', e)
   } finally {
     creating.value = false
-  }
-}
-
-async function handleRollback(version: string) {
-  error.value = null
-
-  try {
-    await versionsApi.rollback(props.skillName, version)
-    emit('rollback', version)
-    await loadVersions()
-  } catch (e) {
-    error.value = 'Failed to rollback'
-    console.error('Error rolling back:', e)
   }
 }
 
@@ -132,7 +118,6 @@ async function handleDelete(version: string) {
         :version="version"
         :is-latest="index === 0"
         :is-current="index === 0"
-        @rollback="handleRollback"
         @delete="handleDelete"
       />
     </div>

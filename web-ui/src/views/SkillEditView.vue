@@ -10,6 +10,7 @@ import CodeEditor from '../components/editor/CodeEditor.vue'
 import MetadataEditor from '../components/editor/MetadataEditor.vue'
 import ScriptManager from '../components/editor/ScriptManager.vue'
 import MarkdownPreview from '../components/editor/MarkdownPreview.vue'
+import { readMetadata, writeMetadata } from '../lib/frontmatter'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,19 +33,19 @@ const hasChanges = computed(() => fileContent.value !== originalContent.value)
 // Track all file contents for unsaved changes
 const fileContents = ref<Record<string, string>>({})
 const originalContents = ref<Record<string, string>>({})
+// Files created in this session that haven't been saved to the server yet
+const unsavedNewFiles = new Set<string>()
 
 // Metadata state (parsed from SKILL.md frontmatter)
 const metadata = ref({
   name: '',
   description: '',
-  version: '1.0.0',
+  version: '',
   author: '',
   tags: [] as string[],
-  command: '',
-  timeout: 30,
-  runtime_type: 'script' as 'script' | 'wasm' | 'none',
-  input_schema: {},
-  output_schema: {},
+  runtime_type: 'none' as 'script' | 'wasm' | 'none',
+  input_schema: {} as Record<string, unknown>,
+  output_schema: {} as Record<string, unknown>,
 })
 
 const tabs = [
@@ -67,22 +68,38 @@ onMounted(async () => {
   // Load initial file content
   await loadFile('SKILL.md')
 
-  // Parse metadata from skill
-  if (skill.value) {
-    metadata.value = {
-      name: skill.value.name,
-      description: skill.value.description || '',
-      version: '1.0.0',
-      author: '',
-      tags: [],
-      command: '',
-      timeout: 30,
-      runtime_type: skill.value.runtime_type || 'script',
-      input_schema: skill.value.input_schema || {},
-      output_schema: {},
-    }
-  }
+  // Metadata comes from SKILL.md's frontmatter
+  syncMetadataFromSkillMd()
 })
+
+// Metadata tab <-> SKILL.md frontmatter. Edits in the tab are written into
+// SKILL.md (and saved with it); hand edits to SKILL.md are picked up when the
+// tab is opened again.
+let syncingMetadata = false
+function syncMetadataFromSkillMd() {
+  const text = fileContents.value['SKILL.md']
+  if (text === undefined || !skill.value) return
+  syncingMetadata = true
+  metadata.value = {
+    ...metadata.value,
+    ...readMetadata(text),
+    runtime_type: skill.value.runtime_type || 'none',
+  }
+  queueMicrotask(() => { syncingMetadata = false })
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'metadata') syncMetadataFromSkillMd()
+})
+
+watch(metadata, (m) => {
+  if (syncingMetadata) return
+  const text = fileContents.value['SKILL.md']
+  if (text === undefined) return
+  const updated = writeMetadata(text, m)
+  fileContents.value['SKILL.md'] = updated
+  if (activeFile.value === 'SKILL.md') fileContent.value = updated
+}, { deep: true })
 
 async function loadFile(path: string) {
   if (!skill.value) return
@@ -128,6 +145,7 @@ async function saveFile() {
   saving.value = false
 
   if (success) {
+    unsavedNewFiles.delete(activeFile.value)
     originalContent.value = fileContent.value
     originalContents.value[activeFile.value] = fileContent.value
     successMessage.value = 'File saved successfully'
@@ -152,6 +170,7 @@ async function saveAllFiles() {
       const success = await updateSkillContent(skillName.value, { path, content })
       if (success) {
         originalContents.value[path] = content
+        unsavedNewFiles.delete(path)
       } else {
         allSuccess = false
       }
@@ -229,6 +248,7 @@ echo '{"status": "ok"}'
   const content = templates[template] || ''
   fileContents.value[name] = content
   originalContents.value[name] = '' // Mark as new file
+  unsavedNewFiles.add(name)
   fileContent.value = content
   activeFile.value = name
 
@@ -238,7 +258,18 @@ echo '{"status": "ok"}'
   }
 }
 
-function handleDeleteFile(path: string) {
+async function handleDeleteFile(path: string) {
+  // Files that exist on the server are deleted there; a file created in this
+  // session and never saved only exists here.
+  if (!unsavedNewFiles.has(path)) {
+    try {
+      await skillsApi.deleteFile(skillName.value, path)
+    } catch (e) {
+      error.value = `Could not delete ${path}: ${e instanceof Error ? e.message : e}`
+      return
+    }
+  }
+  unsavedNewFiles.delete(path)
   delete fileContents.value[path]
   delete originalContents.value[path]
 

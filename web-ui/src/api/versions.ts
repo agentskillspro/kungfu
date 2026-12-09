@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { SkillVersion, CreateVersionRequest, RollbackResult } from '../types/version'
+import type { SkillVersion, CreateVersionRequest } from '../types/version'
 
 export const versionsApi = {
   // List versions for a skill
@@ -28,13 +28,6 @@ export const versionsApi = {
   async delete(skillName: string, version: string): Promise<{ deleted: boolean }> {
     return apiClient.delete(
       `/v1/skills/${encodeURIComponent(skillName)}/versions/${encodeURIComponent(version)}`
-    )
-  },
-
-  // Rollback to version
-  async rollback(skillName: string, version: string): Promise<RollbackResult> {
-    return apiClient.post(
-      `/v1/skills/${encodeURIComponent(skillName)}/versions/${encodeURIComponent(version)}/rollback`
     )
   },
 }

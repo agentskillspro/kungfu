@@ -11,9 +11,3 @@ export interface SkillVersion {
 export interface CreateVersionRequest {
   changelog?: string
 }
-
-export interface RollbackResult {
-  rolled_back: boolean
-  from_version?: string
-  to_version?: string
-}

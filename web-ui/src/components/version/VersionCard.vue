@@ -9,7 +9,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'rollback', version: string): void
   (e: 'delete', version: string): void
 }>()
 
@@ -102,17 +101,6 @@ function handleDelete() {
 
       <!-- Actions -->
       <div class="flex items-center gap-2">
-        <button
-          v-if="!isCurrent"
-          class="btn btn-sm btn-secondary"
-          @click="emit('rollback', version.version)"
-          title="Rollback to this version"
-        >
-          <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-          </svg>
-          Rollback
-        </button>
         <button
           v-if="!isLatest && !isCurrent"
           class="btn btn-sm"

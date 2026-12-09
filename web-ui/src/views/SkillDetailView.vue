@@ -87,12 +87,6 @@ function formatJson(value: unknown): string {
   }
 }
 
-function handleVersionRollback() {
-  // Reload skill details after rollback
-  getSkillDetails(skillName.value).then(details => {
-    skill.value = details
-  })
-}
 </script>
 
 <template>
@@ -355,7 +349,6 @@ function handleVersionRollback() {
         <div v-if="showVersionPanel" class="space-y-6">
           <VersionHistory
             :skill-name="skill.name"
-            @rollback="handleVersionRollback"
           />
         </div>
       </div>
