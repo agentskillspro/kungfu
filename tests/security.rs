@@ -437,3 +437,71 @@ async fn hot_reload_picks_up_added_changed_and_removed_skills() {
     let now = wait_for(&client, &server, |s| s.is_empty()).await;
     assert!(now.is_empty(), "{now:?}");
 }
+
+#[tokio::test]
+async fn audit_records_client_address() {
+    let skills = fixture_skills(&["echo-test"]);
+    let server = TestServer::start(skills.path());
+    let client = Client::new();
+    client
+        .post(server.url("/v1/skills/execute"))
+        .json(&json!({ "skill_name": "echo-test", "arguments": { "message": "hi" } }))
+        .send()
+        .await
+        .unwrap();
+    let audit: serde_json::Value = client
+        .get(server.url("/v1/audit/recent"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(audit["entries"][0]["client_id"], "127.0.0.1", "{audit}");
+}
+
+#[tokio::test]
+async fn policy_allowlist_applies_to_every_way_of_running() {
+    let skills = fixture_skills(&["echo-test", "hello-python"]);
+    let cfg_dir = tempfile::tempdir().unwrap();
+    let cfg = cfg_dir.path().join("kungfu.toml");
+    std::fs::write(
+        &cfg,
+        "[policy]\nallow_all = false\nallowed_skills = [\"echo-test\"]\n",
+    )
+    .unwrap();
+    let server = TestServer::start_with(
+        skills.path(),
+        &[],
+        &[("KUNGFU_CONFIG", cfg.to_str().unwrap())],
+    );
+    let client = Client::new();
+
+    let allowed = client
+        .post(server.url("/v1/skills/execute"))
+        .json(&json!({ "skill_name": "echo-test", "arguments": { "message": "hi" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), StatusCode::OK);
+
+    let denied = client
+        .post(server.url("/v1/skills/execute"))
+        .json(&json!({ "skill_name": "hello-python", "arguments": {} }))
+        .send()
+        .await
+        .unwrap();
+    assert!(denied.status().is_client_error(), "{}", denied.status());
+
+    let denied_script = client
+        .post(server.url("/v1/skills/execute-script"))
+        .json(&json!({ "skill_name": "hello-python", "script": "scripts/main.py" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        denied_script.status().is_client_error(),
+        "{}",
+        denied_script.status()
+    );
+}

@@ -62,8 +62,11 @@ registry you can host on any static file server or share as a directory (`file:/
 `install` and `upgrade` from it. Every package is checksummed, and archives that try to write outside their
 directory are rejected.
 
-**Know who ran what.** Every execution, script run, change and blocked skill is recorded. You can view the
-log in the UI, fetch it at `/v1/audit/recent`, and write it as JSON lines to a file for your SIEM.
+**See what ran and what changed.** Every execution, script run, change and blocked skill is recorded with
+the time and the client address. You can view the log in the UI, fetch it at `/v1/audit/recent`, and write it
+as JSON lines to a file for your SIEM. (One API key is shared, so entries name a client, not a person;
+per-user identity comes with SSO, which is on the roadmap.) `kungfu audit` shows the CLI's own history of
+installs, scans and publishes.
 
 **Works with the agents you already use.** kungfu finds skills in `.claude/skills` and `.agent/skills`, in
 the project and in your home directory. `GET /v1/skills/prompt-xml` gives an agent a ready-made skills

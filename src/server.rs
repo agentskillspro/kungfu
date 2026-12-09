@@ -95,6 +95,8 @@ pub struct ServerConfig {
 
 /// Shared application state
 struct AppState {
+    /// Take the client address from X-Forwarded-For (--trust-proxy)
+    trust_proxy: bool,
     registry: SkillRegistry,
     runtime: WasmRuntime,
     config: Config,
@@ -208,6 +210,7 @@ pub fn create_test_router(skills_dir: PathBuf, config: Config) -> Result<Router>
     let runtime = WasmRuntime::new(&config.runtime)?;
 
     let state = Arc::new(AppState {
+        trust_proxy: false,
         registry,
         runtime,
         config: config.clone(),
@@ -331,6 +334,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     // Create shared state
     let config_clone = server_config.config.clone();
     let state = Arc::new(AppState {
+        trust_proxy: server_config.trust_proxy,
         registry,
         runtime,
         config: server_config.config,
@@ -405,7 +409,8 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .route("/audit/recent", get(get_recent_audit))
         // Dashboard stats
         .route("/dashboard/stats", get(get_dashboard_stats))
-        .route_layer(middleware::from_fn_with_state(state.clone(), api_key_auth));
+        .route_layer(middleware::from_fn_with_state(state.clone(), api_key_auth))
+        .route_layer(middleware::from_fn_with_state(state.clone(), record_client));
 
     // Apply rate limiting if configured: `requests_per_second` sustained per
     // client IP, with bursts up to `burst_size`.
@@ -837,7 +842,7 @@ async fn execute_skill(
                     fuel_consumed: None,
                     success: false,
                     error: Some("Skill not found".to_string()),
-                    client_id: None,
+                    client_id: current_client(),
                 };
                 audit.log(&entry);
             }
@@ -846,26 +851,20 @@ async fn execute_skill(
     };
 
     // Check policy
-    if !state.config.policy.allow_all
-        && !state
-            .config
-            .policy
-            .allowed_skills
-            .contains(&request.skill_name)
-    {
+    if !check_policy(&state, &request.skill_name) {
         // Log policy denied
         if let Some(ref audit) = state.audit {
             let entry = ServerAuditEntry {
                 timestamp: chrono::Utc::now(),
                 request_id,
                 skill_name: request.skill_name.clone(),
-                skill_version: Some("1.0.0".to_string()),
+                skill_version: None,
                 event: AuditEvent::PolicyDenied,
                 duration_ms: Some(start_time.elapsed().as_millis() as u64),
                 fuel_consumed: None,
                 success: false,
                 error: Some("Skill not in allowed list".to_string()),
-                client_id: None,
+                client_id: current_client(),
             };
             audit.log(&entry);
         }
@@ -887,13 +886,13 @@ async fn execute_skill(
                 timestamp: chrono::Utc::now(),
                 request_id,
                 skill_name: request.skill_name.clone(),
-                skill_version: Some("1.0.0".to_string()),
+                skill_version: None,
                 event: AuditEvent::PolicyDenied,
                 duration_ms: Some(start_time.elapsed().as_millis() as u64),
                 fuel_consumed: None,
                 success: false,
                 error: Some("Skill in denied list".to_string()),
-                client_id: None,
+                client_id: current_client(),
             };
             audit.log(&entry);
         }
@@ -954,7 +953,7 @@ async fn execute_skill(
                     timestamp: chrono::Utc::now(),
                     request_id,
                     skill_name: request.skill_name.clone(),
-                    skill_version: Some("1.0.0".to_string()),
+                    skill_version: None,
                     event: if exec_result.status == "ok" {
                         AuditEvent::ExecutionSuccess
                     } else {
@@ -964,7 +963,7 @@ async fn execute_skill(
                     fuel_consumed: exec_result.metadata.fuel_consumed,
                     success: exec_result.status == "ok",
                     error: exec_result.error.clone(),
-                    client_id: None,
+                    client_id: current_client(),
                 };
                 audit.log(&entry);
             }
@@ -973,13 +972,13 @@ async fn execute_skill(
                     timestamp: chrono::Utc::now(),
                     request_id,
                     skill_name: request.skill_name.clone(),
-                    skill_version: Some("1.0.0".to_string()),
+                    skill_version: None,
                     event: AuditEvent::ExecutionFailed,
                     duration_ms: Some(duration_ms),
                     fuel_consumed: None,
                     success: false,
                     error: Some(e.to_string()),
-                    client_id: None,
+                    client_id: current_client(),
                 };
                 audit.log(&entry);
             }
@@ -1178,9 +1177,41 @@ fn check_policy(state: &AppState, skill_name: &str) -> bool {
     if policy.denied_skills.iter().any(|s| s == skill_name) {
         return false;
     }
-    policy.allow_all
-        || policy.allowed_skills.is_empty()
-        || policy.allowed_skills.iter().any(|s| s == skill_name)
+    // With allow_all = false only listed skills run (an empty list runs none)
+    policy.allow_all || policy.allowed_skills.iter().any(|s| s == skill_name)
+}
+
+tokio::task_local! {
+    /// The calling client's address for the request being handled, so audit
+    /// entries can say where a run or change came from.
+    static CLIENT_ADDR: String;
+}
+
+fn current_client() -> Option<String> {
+    CLIENT_ADDR.try_with(|c| c.clone()).ok()
+}
+
+/// Remember the client address (the peer, or X-Forwarded-For's first hop
+/// with --trust-proxy) for the rest of the request.
+async fn record_client(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip().to_string());
+    let forwarded = state.trust_proxy.then(|| {
+        request
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(|v| v.trim().to_string())
+    });
+    let client = forwarded.flatten().or(peer).unwrap_or_default();
+    CLIENT_ADDR.scope(client, next.run(request)).await
 }
 
 /// Record a server audit entry (no-op if auditing is off).
@@ -1203,7 +1234,7 @@ fn audit(
             fuel_consumed: None,
             success,
             error,
-            client_id: None,
+            client_id: current_client(),
         });
     }
 }

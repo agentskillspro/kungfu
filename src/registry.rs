@@ -281,15 +281,14 @@ impl SkillRegistry {
     /// Load a skill from a directory and add it to the registry
     ///
     /// This is useful for adding newly created skills.
+    /// Load a skill directory and register it, replacing any entry with the
+    /// same name. Idempotent, because the hot-reload watcher may already have
+    /// registered a skill the API just wrote.
     pub fn load_and_add(&self, skill_dir: &Path) -> Result<Arc<LoadedSkill>> {
         let skill = LoadedSkill::from_dir(skill_dir)?;
         let name = skill.manifest.name.clone();
 
         let mut skills = self.skills.write();
-        if skills.contains_key(&name) {
-            return Err(Error::SkillExists(name));
-        }
-
         let skill_arc = Arc::new(skill);
         info!(skill = %name, path = %skill_dir.display(), "Loaded and added new skill");
         skills.insert(name, skill_arc.clone());
