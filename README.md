@@ -12,7 +12,7 @@ with no account and no cloud service, and it works offline.
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/agentskillspro/kungfu/blob/main/LICENSE)
 [![Website](https://img.shields.io/badge/site-kungfu.agentskillspro.com-6E56CF.svg)](https://kungfu.agentskillspro.com)
 
-![The kungfu web UI showing a security scan with a critical prompt-injection finding](https://kungfu.agentskillspro.com/screenshots/web-security.webp)
+![The kungfu web UI showing a security scan with a critical prompt-injection finding](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/web-security.webp)
 
 ## Up in 60 seconds
 
@@ -71,11 +71,18 @@ block to put in its prompt.
 
 ## See it
 
-| Dashboard | Skill editor | Audit log |
-|---|---|---|
-| ![Dashboard](https://kungfu.agentskillspro.com/screenshots/web-dashboard.webp) | ![Skill editor](https://kungfu.agentskillspro.com/screenshots/web-skill-editor.webp) | ![Audit log](https://kungfu.agentskillspro.com/screenshots/web-audit.webp) |
+| Skills at a glance | Edit a skill in the browser |
+|---|---|
+| ![Skills list with example skills](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/web-skills.webp) | ![Skill editor showing SKILL.md](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/web-skill-editor.webp) |
+| **Every run and blocked skill, audited** | **The dashboard** |
+| ![Audit log with a skill blocked by the scanner](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/web-audit.webp) | ![Dashboard with skill, scan and package counts](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/web-dashboard.webp) |
 
-There is also a terminal UI (`kungfu tui --mock` runs offline) and a REPL (`kungfu repl <skill>`).
+| `kungfu scan` in a terminal | `kungfu tui` (runs offline with `--mock`) |
+|---|---|
+| ![kungfu scan output with critical prompt-injection findings](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/cli-scan.webp) | ![Terminal UI running a WASM skill](https://raw.githubusercontent.com/agentskillspro/kungfu/main/docs/screenshots/tui.webp) |
+
+These are captured from a real kungfu by [`scripts/screenshots`](https://github.com/agentskillspro/kungfu/tree/main/scripts/screenshots).
+There is also a REPL (`kungfu repl <skill>`).
 
 ## Install
 

@@ -149,3 +149,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck install.sh
+
+  readme-images:
+    name: README images exist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every screenshot the README shows is in docs/screenshots
+        run: |
+          missing=0
+          for f in $(grep -o 'agentskillspro/kungfu/main/docs/screenshots/[^)" ]*' README.md | sed 's#agentskillspro/kungfu/main/##' | sort -u); do
+            if [ -f "$f" ]; then echo "ok   $f"; else echo "MISSING $f"; missing=1; fi
+          done
+          if grep -q 'kungfu.agentskillspro.com/screenshots/' README.md; then
+            echo "README images must come from the repo, not the website"; missing=1
+          fi
+          exit $missing
