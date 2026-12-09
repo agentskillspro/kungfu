@@ -317,6 +317,10 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         }
     };
 
+    let skills_dir_display = registry.skills_dir().display().to_string();
+    let skill_count = registry.list().len();
+    let auth_on = server_config.api_key.is_some();
+
     // Create shared state
     let config_clone = server_config.config.clone();
     let state = Arc::new(AppState {
@@ -517,6 +521,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         .map_err(|e| Error::Config(format!("Failed to load TLS config: {}", e)))?;
 
         info!(address = %addr, "Server listening (HTTPS)");
+        print_ready_banner("https", addr, &skills_dir_display, skill_count, auth_on);
 
         // Create graceful shutdown handle
         let handle = axum_server::Handle::new();
@@ -541,6 +546,7 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
             .map_err(|e| Error::Internal(format!("Failed to bind: {}", e)))?;
 
         info!(address = %addr, "Server listening (HTTP)");
+        print_ready_banner("http", addr, &skills_dir_display, skill_count, auth_on);
 
         axum::serve(listener, make_service)
             .with_graceful_shutdown(shutdown_signal())
@@ -551,6 +557,32 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Tell a person at a terminal where to go next. (Logs carry the same facts
+/// for everyone else.)
+fn print_ready_banner(scheme: &str, addr: SocketAddr, skills_dir: &str, skills: usize, auth: bool) {
+    if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        return;
+    }
+    let host = if addr.ip().is_unspecified() {
+        "localhost".to_string()
+    } else {
+        addr.ip().to_string()
+    };
+    let base = format!("{}://{}:{}", scheme, host, addr.port());
+    eprintln!();
+    eprintln!("  kungfu is running");
+    eprintln!();
+    eprintln!("  Web UI   {}/ui", base);
+    eprintln!("  API      {}/v1/skills", base);
+    eprintln!("  Skills   {} ({} loaded)", skills_dir, skills);
+    if auth {
+        eprintln!("  Auth     X-API-Key required");
+    }
+    eprintln!();
+    eprintln!("  Press Ctrl+C to stop.");
+    eprintln!();
 }
 
 /// Readiness: the skills directory and data directory are usable.

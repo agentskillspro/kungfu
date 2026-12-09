@@ -33,6 +33,7 @@ mod scan_store;
 mod script;
 mod server;
 mod skill;
+mod starter;
 mod tui;
 mod version;
 
@@ -139,6 +140,10 @@ enum Commands {
         /// Serve the web UI from this directory instead of the embedded copy
         #[arg(long)]
         static_dir: Option<PathBuf>,
+
+        /// Don't add example skills when the skills directory is created
+        #[arg(long, env = "KUNGFU_NO_EXAMPLES")]
+        no_examples: bool,
     },
 
     /// Execute a skill directly
@@ -627,6 +632,7 @@ async fn main() -> Result<()> {
             metrics,
             audit_file,
             static_dir,
+            no_examples,
         } => {
             // CLI flags and env vars win over the config file.
             let skills_dir =
@@ -682,6 +688,23 @@ async fn main() -> Result<()> {
                 }
                 (None, None) => None,
             };
+
+            // First run: create the skills directory and, unless asked not
+            // to, put a few working examples in it. An existing directory is
+            // never written to.
+            if !skills_dir.exists() {
+                std::fs::create_dir_all(&skills_dir).map_err(|e| {
+                    Error::Config(format!(
+                        "cannot create skills directory {}: {}",
+                        skills_dir.display(),
+                        e
+                    ))
+                })?;
+                if !no_examples {
+                    let n = starter::seed(&skills_dir)?;
+                    info!(path = %skills_dir.display(), examples = n, "Created skills directory with example skills");
+                }
+            }
 
             let protocol = if tls.is_some() { "HTTPS" } else { "HTTP" };
             info!(
