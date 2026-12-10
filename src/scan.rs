@@ -55,6 +55,46 @@ pub struct SecurityIssue {
     pub file: Option<String>,
     pub line: Option<usize>,
     pub recommendation: Option<String>,
+    /// Stable rule id (e.g. "ignore_instructions", "hidden_character")
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// The offending line, trimmed and shortened
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+/// A line of evidence for a finding, at most 200 characters.
+fn snippet(line: &str) -> String {
+    let line = line.trim();
+    match line.char_indices().nth(200) {
+        Some((cut, _)) => format!("{}...", &line[..cut]),
+        None => line.to_string(),
+    }
+}
+
+/// Show hidden characters in a snippet as a visible open-box symbol.
+fn reveal_hidden(line: &str) -> String {
+    line.chars()
+        .map(|c| {
+            if HIDDEN_CHARS.iter().any(|(h, _)| *h == c) {
+                '\u{2423}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// What to do about a pattern finding, by category.
+fn recommendation_for(category: IssueCategory, name: &str) -> String {
+    match category {
+        IssueCategory::PromptInjection => "Remove text aimed at the model: a skill should not tell the agent to ignore its instructions, hide what it does, change its role or send data anywhere".into(),
+        IssueCategory::DangerousPattern => format!("{name} runs code chosen at runtime; call a fixed command with an argument list instead, or explain why it is needed"),
+        IssueCategory::NetworkAccess => "Check the skill only contacts hosts it documents, and never pipes a download into a shell".into(),
+        IssueCategory::FileAccess => "Skills should not read credentials or files outside their own folder".into(),
+        IssueCategory::Obfuscation => "Decode and read the hidden content before trusting it".into(),
+        _ => format!("Review this use of {name}"),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -447,6 +487,8 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         "A file the scanner can't read can't be vouched for; fix its permissions"
                             .to_string(),
                     ),
+                    rule: Some("unreadable_file".into()),
+                    snippet: None,
                 });
                 continue;
             }
@@ -466,6 +508,8 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         file: Some(relative_path.clone()),
                         line: Some(line_num),
                         recommendation: Some("Remove hidden characters - they may be used for prompt injection or code obfuscation".to_string()),
+                        rule: Some("hidden_character".into()),
+                        snippet: Some(snippet(&reveal_hidden(line))),
                     });
                 }
             }
@@ -510,6 +554,8 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         recommendation: Some(
                             "Remove this URL - it is on the blocklist".to_string(),
                         ),
+                        rule: Some("malicious_url".into()),
+                        snippet: Some(snippet(line)),
                     });
                 } else if reputation == UrlReputation::NewDomain {
                     issues.push(SecurityIssue {
@@ -521,6 +567,8 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                         recommendation: Some(
                             "Verify this domain is legitimate before using".to_string(),
                         ),
+                        rule: Some("new_domain".into()),
+                        snippet: Some(snippet(line)),
                     });
                 }
             }
@@ -536,10 +584,9 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
                 message: format!("{}: {}", pattern.pattern_name, pattern.pattern_description),
                 file: Some(pattern.file.clone()),
                 line: Some(pattern.line),
-                recommendation: Some(format!(
-                    "Review usage of {} at this location",
-                    pattern.pattern_name
-                )),
+                recommendation: Some(recommendation_for(pattern.category, &pattern.pattern_name)),
+                rule: Some(pattern.pattern_name.clone()),
+                snippet: Some(snippet(&pattern.context)),
             });
         }
     }

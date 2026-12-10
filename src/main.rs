@@ -26,6 +26,7 @@ mod fsutil;
 mod hostfn;
 mod management;
 mod mcp;
+mod output;
 mod pkgmgr;
 mod registry;
 mod runtime;
@@ -41,10 +42,28 @@ mod version;
 use config::Config;
 use error::{Error, Result};
 
+const AGENT_HELP: &str = "\
+For AI agents and scripts:
+  --json              every command listed below prints one JSON object on stdout
+                      (errors: {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"}})
+                      JSON commands: scan, validate, run, test, new, list, show, info, audit
+  kungfu mcp          the same as MCP tools for Claude Code, Codex, Cursor
+                      (kungfu mcp --setup codex|claude|cursor prints the config)
+  kungfu info --json  capabilities: commands, exit codes, tools, endpoints, paths
+
+Exit codes:
+  0 ok   1 failed   2 invalid command line   3 blocked (findings at --fail-on, or policy)   4 not found
+
+Vetting a skill:      kungfu scan <dir> --json        (status Critical = do not use; exit 3)
+Running a skill:      kungfu run <name|dir> --input '{...}' --json
+Script skill contract: scripts/main.py|.sh gets the input as JSON in $SKILL_INPUT and on
+                      stdin, prints its result (ideally JSON) on stdout, exits non-zero on failure";
+
 #[derive(Parser)]
 #[command(name = "kungfu")]
 #[command(author, version, about, long_about = None)]
 #[command(propagate_version = true)]
+#[command(after_help = AGENT_HELP)]
 struct Cli {
     /// Path to configuration file (default: ./kungfu.toml, then
     /// ~/.config/kungfu/config.toml, then ~/.kungfu/config.toml)
@@ -59,6 +78,11 @@ struct Cli {
     /// Enable verbose logging
     #[arg(short, long, global = true)]
     verbose: bool,
+
+    /// Print results as one JSON object on stdout (errors too). For agents
+    /// and scripts; see "Exit codes" below
+    #[arg(long, global = true, env = "KUNGFU_JSON")]
+    json: bool,
 
     /// Log format: "pretty" (default on a terminal) or "json"
     #[arg(long, global = true, env = "KUNGFU_LOG_FORMAT", value_parser = ["pretty", "json"])]
@@ -203,9 +227,13 @@ enum Commands {
         #[arg(short, long)]
         verbose: bool,
 
-        /// Output format (text, json)
-        #[arg(long, default_value = "text")]
+        /// Output format (same as --json when "json")
+        #[arg(long, default_value = "text", value_parser = ["text", "json"])]
         format: String,
+
+        /// Exit with code 3 when findings reach this level
+        #[arg(long, default_value = "critical", value_parser = ["critical", "warning", "never"])]
+        fail_on: String,
 
         /// Also run an LLM review (any OpenAI-compatible endpoint)
         #[arg(long)]
@@ -319,8 +347,17 @@ enum Commands {
     },
 
     /// List skills
+    /// List skills: the local skills directory and installed packages
     List {
-        /// Show all available skills (not just installed)
+        /// Local skills directory [default: ./skills]
+        #[arg(short, long, env = "KUNGFU_SKILLS_DIR")]
+        skills_dir: Option<PathBuf>,
+
+        /// Only installed packages
+        #[arg(long, conflicts_with = "available")]
+        installed: bool,
+
+        /// Everything in the configured registries' indexes
         #[arg(long)]
         available: bool,
     },
@@ -328,16 +365,25 @@ enum Commands {
     // ========== Authoring Commands ==========
     /// Create a new skill from template
     New {
-        /// Skill name
+        /// Skill name (lowercase letters, digits and hyphens)
         name: String,
 
-        /// Template to use (skill, rust, python, js)
-        #[arg(long, default_value = "skill")]
+        /// Template to use
+        #[arg(long, default_value = "skill", value_parser = ["skill", "agentskills", "rust", "python", "js", "javascript"])]
         template: String,
 
-        /// Output directory
+        /// Output directory [default: ./<name>]
         #[arg(short, long)]
         output: Option<PathBuf>,
+
+        /// What the skill does and when to use it (written to SKILL.md)
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Markdown instructions for SKILL.md; creates an instructions-only
+        /// skill (no example script)
+        #[arg(long)]
+        instructions: Option<String>,
     },
 
     /// Build a skill to WASM
@@ -437,10 +483,6 @@ enum Commands {
         /// Filter by skill name
         #[arg(long)]
         skill: Option<String>,
-
-        /// Export as JSON
-        #[arg(long)]
-        json: bool,
     },
 
     /// Benchmark skill performance
@@ -619,15 +661,13 @@ enum AuthCommands {
 async fn main() -> std::process::ExitCode {
     match run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {}", e);
-            std::process::ExitCode::FAILURE
-        }
+        Err(e) => std::process::ExitCode::from(output::report_error(&e) as u8),
     }
 }
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    output::set_json(cli.json);
 
     // Initialize logging
     let json_logs = match cli.log_format.as_deref() {
@@ -651,6 +691,36 @@ async fn run() -> Result<()> {
         tracing::debug!(path = %path.display(), "Loaded config");
     }
     config::init_data_dir(cli.data_dir.clone(), &config);
+
+    if cli.json {
+        let name = match &cli.command {
+            Commands::Serve { .. } => Some("serve"),
+            Commands::Tui { .. } => Some("tui"),
+            Commands::Repl { .. } => Some("repl"),
+            Commands::Bench { .. } => Some("bench"),
+            Commands::Build { .. } => Some("build"),
+            Commands::Package { .. } => Some("package"),
+            Commands::Publish { .. } => Some("publish"),
+            Commands::Doctor { .. } => Some("doctor"),
+            Commands::Update { .. } => Some("update"),
+            Commands::Search { .. } => Some("search"),
+            Commands::Install { .. } => Some("install"),
+            Commands::Uninstall { .. } => Some("uninstall"),
+            Commands::Deps { .. } => Some("deps"),
+            Commands::Upgrade { .. } => Some("upgrade"),
+            Commands::Pin { .. } | Commands::Unpin { .. } => Some("pin/unpin"),
+            Commands::Registry(_) => Some("registry"),
+            Commands::Auth(_) => Some("auth"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            return Err(Error::Validation(format!(
+                "`kungfu {}` has no JSON output yet; JSON works with: {}",
+                name,
+                JSON_COMMANDS.join(", ")
+            )));
+        }
+    }
 
     match cli.command {
         Commands::Serve {
@@ -799,13 +869,32 @@ async fn run() -> Result<()> {
         }
 
         Commands::Validate { path } => {
-            validate_skill(&path).await?;
+            if output::json() {
+                if !path.exists() {
+                    return Err(Error::SkillNotFound(path.display().to_string()));
+                }
+                let (errors, warnings) = mcp::validate_dir(&path);
+                let valid = errors.is_empty();
+                output::emit(serde_json::json!({
+                    "path": path,
+                    "valid": valid,
+                    "errors": errors,
+                    "warnings": warnings,
+                    "note": "checks structure only; use `kungfu scan` to check safety",
+                }));
+                if !valid {
+                    std::process::exit(output::EXIT_FAILED);
+                }
+            } else {
+                validate_skill(&path).await?;
+            }
         }
 
         Commands::Scan {
             path,
             verbose,
             format,
+            fail_on,
             deep,
             llm_base_url,
             llm_model,
@@ -814,11 +903,11 @@ async fn run() -> Result<()> {
                 base_url: llm_base_url,
                 model: llm_model,
             });
-            scan_skill_command(&path, verbose, &format, llm).await?;
+            scan_skill_command(&path, verbose, &format, llm, &fail_on).await?;
         }
 
         Commands::Info => {
-            print_info();
+            print_info(&config, config_path.as_deref());
         }
 
         Commands::Doctor { env, fix } => {
@@ -1111,36 +1200,97 @@ async fn run() -> Result<()> {
             }
         }
 
-        Commands::List { available } => {
+        Commands::List {
+            skills_dir,
+            installed,
+            available,
+        } => {
             let pm = pkgmgr::PackageManager::from_config(&config)?;
 
             if available {
-                // List all available from index
                 let results = pm.search("")?;
-                println!("{:<30} {:<12} DOWNLOADS", "NAME", "VERSION");
-                println!("{}", "-".repeat(60));
-                for skill in results {
-                    println!(
-                        "{:<30} {:<12} {}",
-                        skill.name, skill.version, skill.downloads
-                    );
-                }
-            } else {
-                // List installed
-                let installed = pm.list_installed()?;
-                if installed.is_empty() {
-                    println!("No skills installed");
-                    println!("\nRun 'kungfu update' to sync the registry, then 'kungfu search' to find skills");
+                if output::json() {
+                    output::emit(serde_json::json!({
+                        "available": results.iter().map(|e| serde_json::json!({
+                            "name": e.name,
+                            "version": e.version,
+                            "description": e.description,
+                            "registry": e.source_registry,
+                        })).collect::<Vec<_>>(),
+                    }));
+                } else if results.is_empty() {
+                    println!("No registry index yet. Add a registry, then run `kungfu update`.");
                 } else {
-                    println!("{:<30} {:<12} INSTALLED", "NAME", "VERSION");
-                    println!("{}", "-".repeat(60));
-                    for skill in installed {
-                        let pinned = if skill.pinned { " (pinned)" } else { "" };
+                    println!("{:<30} {:<12} REGISTRY", "NAME", "VERSION");
+                    for e in results {
                         println!(
-                            "{:<30} {:<12} {}{}",
-                            skill.name, skill.version, skill.installed_at, pinned
+                            "{:<30} {:<12} {}",
+                            e.name,
+                            e.version,
+                            e.source_registry.unwrap_or_default()
                         );
                     }
+                }
+                return Ok(());
+            }
+
+            let dir = skills_dir.unwrap_or_else(|| config::expand_tilde(&config.server.skills_dir));
+            let mut skills = Vec::new();
+            let mut unloadable = Vec::new();
+            if !installed {
+                let (local, problems) = mcp::local_skills(&dir)?;
+                skills.extend(local.into_iter().map(|mut v| {
+                    v["source"] = serde_json::json!("local");
+                    v
+                }));
+                unloadable = problems;
+            }
+            for pkg in pm.list_installed()? {
+                let path = pm.skills_dir().join(&pkg.name).join(&pkg.version);
+                let loaded = skill::LoadedSkill::from_dir(&path).ok();
+                skills.push(serde_json::json!({
+                    "name": pkg.name,
+                    "description": loaded.as_ref().map(|s| s.manifest.description.clone()),
+                    "version": pkg.version,
+                    "runtime": loaded.as_ref().map(|s| runtime_label(&s.runtime_type)),
+                    "path": path,
+                    "source": "installed",
+                    "pinned": pkg.pinned,
+                }));
+            }
+
+            if output::json() {
+                output::emit(serde_json::json!({
+                    "skills_dir": dir,
+                    "skills": skills,
+                    "unloadable": unloadable,
+                }));
+            } else if skills.is_empty() {
+                println!("No skills in {} and none installed.", dir.display());
+                println!("Create one with `kungfu new <name>`, or run `kungfu serve` once to get examples.");
+            } else {
+                println!(
+                    "{:<24} {:<10} {:<13} {:<10} PATH",
+                    "NAME", "VERSION", "RUNTIME", "SOURCE"
+                );
+                for sk in &skills {
+                    let text = |k: &str| sk[k].as_str().unwrap_or("-").to_string();
+                    let version = text("version");
+                    println!(
+                        "{:<24} {:<10} {:<13} {:<10} {}",
+                        text("name"),
+                        if version.is_empty() {
+                            "-".into()
+                        } else {
+                            version
+                        },
+                        text("runtime"),
+                        text("source"),
+                        text("path")
+                    );
+                }
+                for p in &unloadable {
+                    eprintln!("warning: {} could not be loaded: {}", p["path"], p["error"]);
                 }
             }
         }
@@ -1149,8 +1299,16 @@ async fn run() -> Result<()> {
             name,
             template,
             output,
+            description,
+            instructions,
         } => {
-            create_skill(&name, &template, output.as_deref())?;
+            create_skill(
+                &name,
+                &template,
+                output.as_deref(),
+                description.as_deref(),
+                instructions.as_deref(),
+            )?;
         }
 
         Commands::Build { path, release } => {
@@ -1184,7 +1342,11 @@ async fn run() -> Result<()> {
             let has_wasm = skill::LoadedSkill::from_dir(&path)
                 .map(|s| s.wasm_bytes.is_some())
                 .unwrap_or(false);
-            if is_agent_skill && (input.is_some() || interactive || show_skill || !has_wasm) {
+            if is_agent_skill && !has_wasm && output::json() {
+                enforce_scan_cli(&path, &config)?;
+                test_script_json(&path, input.as_deref().unwrap_or("{}"), &config).await?;
+            } else if is_agent_skill && (input.is_some() || interactive || show_skill || !has_wasm)
+            {
                 // Run Agent Skills format testing
                 enforce_scan_cli(&path, &config)?;
                 run_agent_skill_test(&path, input.as_deref(), interactive, show_skill, &config)
@@ -1207,11 +1369,36 @@ async fn run() -> Result<()> {
         }
 
         Commands::Show { skill, full } => {
-            show_skill(&skill, full, &config).await?;
+            // A local skill (path or name in the skills dir) is shown from
+            // disk, read-only; otherwise look it up in the registries.
+            let skills_dir = config::expand_tilde(&config.server.skills_dir);
+            match resolve_local_skill(&skill, &skills_dir, &config) {
+                Ok(dir) => show_local_skill(&dir, full)?,
+                Err(_) if !output::json() => show_skill(&skill, full, &config).await?,
+                Err(_) => {
+                    let pm = pkgmgr::PackageManager::from_config(&config)?;
+                    match pm.info(&skill)? {
+                        Some(e) => output::emit(serde_json::json!({
+                            "name": e.name,
+                            "version": e.version,
+                            "description": e.description,
+                            "registry": e.source_registry,
+                            "source": "registry",
+                            "installed": pm.get_installed(&e.name)?.is_some(),
+                        })),
+                        None => {
+                            return Err(Error::SkillNotFound(format!(
+                                "'{}' is not a local skill or in any registry index",
+                                skill
+                            )))
+                        }
+                    }
+                }
+            }
         }
 
-        Commands::Audit { limit, skill, json } => {
-            view_audit_log(limit, skill.as_deref(), json)?;
+        Commands::Audit { limit, skill } => {
+            view_audit_log(limit, skill.as_deref(), output::json())?;
         }
 
         Commands::Bench {
@@ -1774,7 +1961,9 @@ fn init_logging(verbose: bool, json: bool) {
     use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
     let filter = if verbose {
-        EnvFilter::new("debug")
+        // kungfu's own debug output, not every dependency's (cranelift alone
+        // writes megabytes per WASM compile)
+        EnvFilter::new("info,kungfu=debug")
     } else {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
     };
@@ -2421,9 +2610,11 @@ fn view_audit_log(limit: usize, skill_filter: Option<&str>, json_output: bool) -
     };
 
     if json_output {
-        let json = serde_json::to_string_pretty(&filtered_entries)
-            .map_err(|e| Error::Internal(format!("Failed to serialize audit log: {}", e)))?;
-        println!("{}", json);
+        output::emit(serde_json::json!({
+            "log": "cli",
+            "entries": filtered_entries,
+            "note": "the CLI's own history; the server's log is GET /v1/audit/recent",
+        }));
         return Ok(());
     }
 
@@ -2907,27 +3098,82 @@ fn validate_agent_skill(
     }
 }
 
-fn print_info() {
-    println!("KungFu Runtime v{}", env!("CARGO_PKG_VERSION"));
+/// Commands that print one JSON result with --json.
+const JSON_COMMANDS: &[&str] = &[
+    "scan", "validate", "run", "test", "new", "list", "show", "info", "audit",
+];
+
+fn print_info(config: &Config, config_path: Option<&Path>) {
+    let caps = serde_json::json!({
+        "name": "kungfu",
+        "version": env!("CARGO_PKG_VERSION"),
+        "purpose": "Scan, sandbox and serve Agent Skills (folders with a SKILL.md)",
+        "paths": {
+            "config": config_path,
+            "data_dir": config::data_dir(),
+            "skills_dir": config::expand_tilde(&config.server.skills_dir),
+        },
+        "scan_enforce": config.scan.enforce,
+        "agent_use": {
+            "json_flag": "--json (or KUNGFU_JSON=1): one JSON object on stdout; errors as {ok:false,error:{code,message,hint}}",
+            "json_commands": JSON_COMMANDS,
+            "exit_codes": {
+                "0": "success",
+                "1": "the operation failed",
+                "2": "invalid command line",
+                "3": "blocked: security findings at or above --fail-on, or enforcement/policy refused",
+                "4": "not found",
+            },
+            "mcp": {
+                "command": "kungfu mcp --skills-dir <dir>",
+                "setup": "kungfu mcp --setup claude|codex|cursor|json",
+                "tools": ["scan_skill", "validate_skill", "list_skills", "read_skill", "run_skill", "create_skill"],
+            },
+        },
+        "http_api": {
+            "serve": "kungfu serve (default 127.0.0.1:8400; web UI at /ui)",
+            "endpoints": [
+                "GET /v1/skills", "GET /v1/skills/{name}", "POST /v1/skills/execute",
+                "POST /v1/skills/execute-script", "GET /v1/skills/content?skill=&path=",
+                "GET /v1/skills/prompt-xml", "POST /v1/security/scan", "GET /v1/audit/recent",
+                "GET /health", "GET /ready", "GET /v1/capabilities",
+            ],
+        },
+    });
+    if output::json() {
+        output::emit(caps);
+        return;
+    }
+    println!(
+        "kungfu {}: scan, sandbox and serve Agent Skills",
+        env!("CARGO_PKG_VERSION")
+    );
     println!();
-    println!("WASM Engine: Wasmtime");
-    println!("HTTP Server: Axum");
+    println!("Data dir:    {}", config::data_dir().display());
+    println!(
+        "Skills dir:  {}",
+        config::expand_tilde(&config.server.skills_dir).display()
+    );
+    println!(
+        "Config:      {}",
+        config_path
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(none; built-in defaults)".into())
+    );
     println!();
-    println!("Supported features:");
-    println!("  - WASM skill execution with sandboxing");
-    println!("  - Resource limits (fuel, memory, timeout)");
-    println!("  - Hot reload for development");
-    println!("  - REST API for skill discovery and execution");
+    println!("For AI agents:");
+    println!("  --json on {}", JSON_COMMANDS.join(", "));
+    println!("  kungfu mcp           MCP server (kungfu mcp --setup codex|claude|cursor)");
+    println!(
+        "  exit codes           0 ok, 1 failed, 2 usage, 3 blocked by findings/policy, 4 not found"
+    );
     println!();
-    println!("API Endpoints:");
-    println!("  GET  /v1/skills          - List available skills");
-    println!("  POST /v1/skills/execute  - Execute a skill");
-    println!("  GET  /v1/skills/content  - Get skill content (SKILL.md)");
-    println!("  GET  /health             - Health check");
+    println!("HTTP API (kungfu serve): /v1/skills, /v1/skills/execute, /v1/skills/content,");
+    println!("  /v1/skills/prompt-xml, /v1/security/scan, /v1/audit/recent, /health, /ready");
 }
 
 /// Result of LLM-powered deep scan
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 struct DeepScanResult {
     prompt_injection_risk: String, // "low", "medium", "high"
     prompt_injection_details: String,
@@ -3111,68 +3357,54 @@ async fn scan_skill_command(
     verbose: bool,
     format: &str,
     llm: Option<LlmEndpoint>,
+    fail_on: &str,
 ) -> Result<()> {
     use scan::{print_scan_result, scan_skill, SecurityStatus};
 
-    if !path.exists() {
-        return Err(Error::Config(format!("Path not found: {}", path.display())));
-    }
-
-    if !path.is_dir() {
-        return Err(Error::Config(format!(
-            "Path must be a directory: {}",
+    if !path.join("SKILL.md").is_file() && !path.is_dir() {
+        return Err(Error::SkillNotFound(format!(
+            "{} is not a skill directory",
             path.display()
         )));
     }
+    let json = output::json() || format == "json";
 
-    // Progress goes to stderr so `--format json` stdout stays parseable.
-    if format != "json" {
+    // Progress goes to stderr so stdout is only the result.
+    if !json {
         eprintln!("🔍 Scanning skill for security issues...");
         eprintln!();
     }
 
     let result = scan_skill(path)?;
+    let deep = match &llm {
+        Some(llm) => Some(run_deep_scan(path, llm).await),
+        None => None,
+    };
 
-    if format == "json" {
-        // JSON output
-        let json_output = serde_json::json!({
-            "skill_name": result.skill_name,
-            "skill_path": result.skill_path.to_string_lossy(),
-            "status": result.overall_status.to_string(),
-            "issues": result.issues.iter().map(|i| {
-                serde_json::json!({
-                    "severity": i.severity.to_string(),
-                    "category": i.category.to_string(),
-                    "message": i.message,
-                    "file": i.file,
-                    "line": i.line,
-                    "recommendation": i.recommendation,
-                })
-            }).collect::<Vec<_>>(),
-            "urls": result.urls_found.iter().map(|u| {
-                serde_json::json!({
-                    "url": u.url,
-                    "file": u.file,
-                    "line": u.line,
-                    "reputation": u.reputation.to_string(),
-                })
-            }).collect::<Vec<_>>(),
-            "summary": result.summary,
-        });
-        println!("{}", serde_json::to_string_pretty(&json_output).unwrap());
+    let failed = match fail_on {
+        "never" => false,
+        "warning" => result.overall_status != SecurityStatus::Clean,
+        _ => result.overall_status == SecurityStatus::Critical,
+    };
+
+    if json {
+        let mut report = mcp::scan_report(&result);
+        report["fail_on"] = serde_json::json!(fail_on);
+        report["passed"] = serde_json::json!(!failed);
+        if let Some(deep) = &deep {
+            report["deep"] = match deep {
+                Ok(d) => serde_json::to_value(d)?,
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            };
+        }
+        output::emit(report);
     } else {
-        // Text output
         print_scan_result(&result, verbose);
-    }
-
-    let deep = llm.is_some();
-    if let Some(llm) = llm {
-        eprintln!();
-        eprintln!("🤖 Running deep scan (LLM-powered analysis)...");
-        eprintln!();
-
-        match run_deep_scan(path, &llm).await {
-            Ok(deep_result) => {
+        match &deep {
+            Some(Ok(deep_result)) => {
+                eprintln!();
+                eprintln!("🤖 Deep scan (LLM-powered analysis)");
+                eprintln!();
                 println!("Deep Scan Results:");
                 println!("==================");
                 println!();
@@ -3229,32 +3461,65 @@ async fn scan_skill_command(
                     }
                 }
             }
-            Err(e) => {
+            Some(Err(e)) => {
                 println!("⚠️  Deep scan failed: {}", e);
                 println!("   Set OPENAI_API_KEY, or use --llm-base-url with a local OpenAI-compatible server.");
             }
+            None => {}
         }
     }
 
     // Log the scan to audit log
-    let scan_success = !matches!(result.overall_status, SecurityStatus::Critical);
     let scan_details = format!(
         "Status: {}, Issues: {}",
         result.overall_status,
         result.issues.len()
     );
-    audit::log_scan(&result.skill_name, deep, scan_success, &scan_details);
+    audit::log_scan(&result.skill_name, deep.is_some(), !failed, &scan_details);
 
-    // Return error exit code for critical issues
-    match result.overall_status {
-        SecurityStatus::Critical => {
-            std::process::exit(1);
+    if failed {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        std::process::exit(output::EXIT_BLOCKED);
+    }
+    Ok(())
+}
+
+/// Find a skill by path, by name in the skills directory, or among
+/// installed packages. The error says everywhere it looked.
+fn resolve_local_skill(name_or_path: &str, skills_dir: &Path, config: &Config) -> Result<PathBuf> {
+    let as_path = Path::new(name_or_path);
+    if as_path.join("SKILL.md").is_file() {
+        return Ok(as_path.to_path_buf());
+    }
+    let in_dir = skills_dir.join(name_or_path);
+    if in_dir.join("SKILL.md").is_file() {
+        return Ok(in_dir);
+    }
+    if let Ok(pm) = pkgmgr::PackageManager::from_config(config) {
+        if let Ok(Some(installed)) = pm.get_installed(name_or_path) {
+            let dir = pm
+                .skills_dir()
+                .join(&installed.name)
+                .join(&installed.version);
+            if dir.join("SKILL.md").is_file() {
+                return Ok(dir);
+            }
         }
-        SecurityStatus::Warning => {
-            // Return success but with warnings printed
-            Ok(())
-        }
-        _ => Ok(()),
+    }
+    Err(Error::SkillNotFound(format!(
+        "'{}': looked for {}/SKILL.md, {}/SKILL.md and an installed package of that name",
+        name_or_path,
+        as_path.display(),
+        in_dir.display()
+    )))
+}
+
+fn runtime_label(rt: &skill::RuntimeType) -> &'static str {
+    match rt {
+        skill::RuntimeType::Wasm => "wasm",
+        skill::RuntimeType::Script => "script",
+        skill::RuntimeType::None => "instructions",
     }
 }
 
@@ -3268,108 +3533,116 @@ async fn run_skill(
 ) -> Result<()> {
     use config::ResourceLimits;
     use runtime::WasmRuntime;
-    use skill::LoadedSkill;
-    use std::time::Instant;
+    use skill::{LoadedSkill, RuntimeType};
 
-    // Determine skill path
-    let skill_path = if std::path::Path::new(skill_name).exists() {
-        PathBuf::from(skill_name)
-    } else {
-        skills_dir.join(skill_name)
-    };
-
-    if !skill_path.exists() {
-        eprintln!("Error: Skill not found: {}", skill_path.display());
-        std::process::exit(1);
-    }
-
-    // Load skill
+    let skill_path = resolve_local_skill(skill_name, skills_dir, config)?;
     let skill = LoadedSkill::from_dir(&skill_path)?;
-
-    if verbose {
-        eprintln!("Skill: {}", skill.manifest.name);
-        eprintln!("Description: {}", skill.manifest.description);
-        eprintln!();
-    }
-
     enforce_scan_cli(&skill_path, config)?;
 
-    // Get input
-    let input_json: serde_json::Value = if let Some(file_path) = input_file {
-        let content = std::fs::read_to_string(&file_path)?;
-        serde_json::from_str(&content)?
-    } else {
-        serde_json::from_str(input_str)?
+    let input_json: serde_json::Value = match input_file {
+        Some(file_path) => serde_json::from_str(&std::fs::read_to_string(&file_path)?)?,
+        None => serde_json::from_str(input_str)?,
     };
+    if verbose {
+        eprintln!("Skill: {} ({})", skill.manifest.name, skill_path.display());
+        eprintln!("Input: {}", input_json);
+    }
 
-    // Script and instructions-only skills run the same way the server runs them
-    if skill.wasm_bytes.is_none() {
-        let result = match skill.runtime_type {
-            skill::RuntimeType::Script => {
-                script::execute_script(&skill, &input_json, config.runtime.timeout_ms).await?
-            }
-            _ => {
+    let result = match skill.runtime_type {
+        RuntimeType::Wasm => {
+            let limits = ResourceLimits::from_config(&config.runtime);
+            WasmRuntime::new(&config.runtime)?
+                .execute(&skill, input_json, limits)
+                .await?
+        }
+        RuntimeType::Script => {
+            script::execute_script(&skill, &input_json, config.runtime.timeout_ms).await?
+        }
+        RuntimeType::None => {
+            if output::json() {
+                output::emit(serde_json::json!({
+                    "skill": skill.manifest.name,
+                    "runtime": "instructions",
+                    "status": "ok",
+                    "instructions": skill.instructions,
+                }));
+            } else {
                 println!("{}", skill.instructions.trim());
                 eprintln!();
                 eprintln!(
                     "({} has instructions only; there is nothing to execute.)",
                     skill.manifest.name
                 );
-                return Ok(());
-            }
-        };
-        if result.status == "ok" {
-            if let Some(output) = result.output {
-                println!("{}", serde_json::to_string_pretty(&output)?);
             }
             return Ok(());
         }
+    };
+
+    let ok = result.status == "ok";
+    if output::json() {
+        output::emit(serde_json::json!({
+            "skill": skill.manifest.name,
+            "runtime": runtime_label(&skill.runtime_type),
+            "status": result.status,
+            "output": result.output,
+            "error": result.error,
+            "logs": result.metadata.logs,
+            "duration_ms": result.metadata.duration_ms,
+            "fuel_consumed": result.metadata.fuel_consumed,
+        }));
+        if !ok {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            std::process::exit(output::EXIT_FAILED);
+        }
+        return Ok(());
+    }
+
+    if !ok {
         return Err(Error::SkillExecution(result.error.unwrap_or_default()));
     }
-
-    if verbose {
-        eprintln!("Input: {}", serde_json::to_string_pretty(&input_json)?);
-        eprintln!();
+    if let Some(out) = &result.output {
+        println!("{}", serde_json::to_string_pretty(out)?);
     }
-
-    // Create runtime and execute
-    let wasm_runtime = WasmRuntime::new(&config.runtime)?;
-    let limits = ResourceLimits::from_config(&config.runtime);
-
-    let start = Instant::now();
-    let result = wasm_runtime.execute(&skill, input_json, limits).await?;
-    let duration = start.elapsed();
-
-    // Output result
-    if result.status == "ok" {
-        if let Some(output) = result.output {
-            println!("{}", serde_json::to_string_pretty(&output)?);
+    if verbose {
+        eprintln!();
+        if let Some(ms) = result.metadata.duration_ms {
+            eprintln!("Duration: {} ms", ms);
         }
-    } else {
-        eprintln!("Error: {}", result.error.unwrap_or_default());
-        std::process::exit(1);
-    }
-
-    if verbose {
-        eprintln!();
-        eprintln!("--- Execution Metrics ---");
-        eprintln!("Duration: {:?}", duration);
         if let Some(fuel) = result.metadata.fuel_consumed {
             eprintln!("Fuel consumed: {}", fuel);
         }
+        for line in &result.metadata.logs {
+            eprintln!("{}", line);
+        }
     }
-
     Ok(())
 }
 
-fn create_skill(name: &str, template: &str, output: Option<&Path>) -> Result<()> {
+fn create_skill(
+    name: &str,
+    template: &str,
+    output: Option<&Path>,
+    description: Option<&str>,
+    instructions: Option<&str>,
+) -> Result<()> {
     let output_dir = output
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from(name));
-
+    let agent_skill = matches!(template, "skill" | "agentskills");
+    if agent_skill {
+        management::validate_skill_name(name)?;
+    }
     if output_dir.exists() {
-        eprintln!("Error: Directory '{}' already exists", output_dir.display());
-        std::process::exit(1);
+        return Err(Error::Validation(format!(
+            "{} already exists; pick another name or --output",
+            output_dir.display()
+        )));
+    }
+    if (description.is_some() || instructions.is_some()) && !agent_skill {
+        return Err(Error::Validation(
+            "--description/--instructions apply to the skill template".into(),
+        ));
     }
 
     std::fs::create_dir_all(&output_dir)?;
@@ -3378,42 +3651,74 @@ fn create_skill(name: &str, template: &str, output: Option<&Path>) -> Result<()>
         "rust" => create_rust_skill(name, &output_dir)?,
         "python" => create_python_skill(name, &output_dir)?,
         "js" | "javascript" => create_js_skill(name, &output_dir)?,
-        "skill" | "agentskills" => create_agentskills_skill(name, &output_dir)?,
-        _ => {
-            eprintln!(
-                "Unknown template: {}. Available: rust, python, js, skill",
-                template
+        _ => create_agentskills_skill(name, &output_dir)?,
+    }
+
+    if agent_skill {
+        let skill_md = output_dir.join("SKILL.md");
+        let mut text = std::fs::read_to_string(&skill_md)?;
+        if let Some(desc) = description {
+            // A JSON string is a valid YAML double-quoted scalar
+            text = text.replacen(
+                "description: TODO - Add a clear description of what this skill does",
+                &format!("description: {}", serde_json::to_string(desc)?),
+                1,
             );
-            std::process::exit(1);
         }
+        if let Some(body) = instructions {
+            let end = text[3..].find("\n---").map(|i| i + 3 + 4).unwrap_or(0);
+            text = format!("{}\n\n{}\n", text[..end].trim_end(), body.trim());
+            // Instructions-only: drop the template's example script
+            let _ = std::fs::remove_dir_all(output_dir.join("scripts"));
+        }
+        std::fs::write(&skill_md, text)?;
     }
 
-    println!("Created skill '{}' in {}", name, output_dir.display());
-    println!();
-    println!("Next steps:");
-    println!("  cd {}", output_dir.display());
-    match template {
-        "rust" => {
-            println!("  cargo build --release --target wasm32-wasip1");
-            println!("  cp target/wasm32-wasip1/release/*.wasm skill.wasm");
-        }
-        "python" => {
-            println!("  # Edit src/main.py with your logic");
-            println!("  kungfu build");
-        }
-        "skill" | "agentskills" => {
-            println!("  # Edit SKILL.md with your skill instructions");
-            println!("  # Add scripts to scripts/ directory");
-            println!("  kungfu validate .");
-            println!("  kungfu scan .");
-        }
+    let next_steps: Vec<String> = match template {
+        "rust" => vec![
+            "cargo build --release --target wasm32-wasip1".into(),
+            "cp target/wasm32-wasip1/release/*.wasm skill.wasm".into(),
+        ],
+        "python" | "js" | "javascript" => vec!["kungfu build".into()],
         _ => {
-            println!("  # Edit src/index.js with your logic");
-            println!("  kungfu build");
+            let dir = output_dir.display();
+            let mut steps = Vec::new();
+            if description.is_none() {
+                steps.push(format!("edit the description in {}/SKILL.md", dir));
+            }
+            if instructions.is_none() {
+                steps.push(format!(
+                    "write instructions in {}/SKILL.md and scripts in {}/scripts/",
+                    dir, dir
+                ));
+            }
+            steps.push(format!("kungfu validate {}", dir));
+            steps.push(format!("kungfu scan {}", dir));
+            steps.push(format!("kungfu test {} --input '{{}}'", dir));
+            steps
         }
-    }
-    println!();
+    };
 
+    if output::json() {
+        let files = management::list_skill_files(&output_dir)
+            .map(|fs| fs.into_iter().map(|f| f.path).collect::<Vec<_>>())
+            .unwrap_or_default();
+        output::emit(serde_json::json!({
+            "name": name,
+            "path": output_dir,
+            "template": template,
+            "files": files,
+            "next_steps": next_steps,
+        }));
+    } else {
+        println!("Created skill '{}' in {}", name, output_dir.display());
+        println!();
+        println!("Next steps:");
+        for step in &next_steps {
+            println!("  {}", step);
+        }
+        println!();
+    }
     Ok(())
 }
 
@@ -4271,6 +4576,10 @@ async fn run_agent_skill_test(
         println!("{}", body);
         println!("----------------------------------------");
         println!();
+        if input.is_none() && !interactive {
+            // Showing is read-only; pass --input to also run it
+            return Ok(());
+        }
     }
 
     // List available scripts
@@ -4368,6 +4677,100 @@ async fn run_agent_skill_test(
         }
     }
 
+    Ok(())
+}
+
+/// Show a skill from disk without running anything.
+fn show_local_skill(dir: &Path, full: bool) -> Result<()> {
+    let skill = skill::LoadedSkill::from_dir(dir)?;
+    let content = std::fs::read_to_string(dir.join("SKILL.md"))?;
+    let files: Vec<String> = management::list_skill_files(dir)
+        .map(|fs| fs.into_iter().map(|f| f.path).collect())
+        .unwrap_or_default();
+    if output::json() {
+        output::emit(serde_json::json!({
+            "name": skill.manifest.name,
+            "description": skill.manifest.description,
+            "version": skill.manifest.declared_version(),
+            "runtime": runtime_label(&skill.runtime_type),
+            "path": dir,
+            "source": "local",
+            "files": files,
+            "scripts": skill.scripts.iter().map(|s| &s.path).collect::<Vec<_>>(),
+            "input_schema": skill.manifest.input_schema,
+            "skill_md": content,
+        }));
+        return Ok(());
+    }
+    println!("Skill: {}", skill.manifest.name);
+    if let Some(v) = skill.manifest.declared_version() {
+        println!("Version: {}", v);
+    }
+    println!("Description: {}", skill.manifest.description);
+    println!("Runtime: {}", runtime_label(&skill.runtime_type));
+    println!("Path: {}", dir.display());
+    println!("Files: {}", files.join(", "));
+    if full {
+        println!();
+        println!("{}", content);
+    } else {
+        println!();
+        println!("(--full prints SKILL.md)");
+    }
+    Ok(())
+}
+
+/// `kungfu test --json` for script and instructions-only skills: run the
+/// entry script once and report everything as one JSON object.
+async fn test_script_json(path: &Path, input: &str, config: &Config) -> Result<()> {
+    let skill = skill::LoadedSkill::from_dir(path)?;
+    let input_value: serde_json::Value = serde_json::from_str(input)?;
+    let Some(script) = skill.scripts.first() else {
+        output::emit(serde_json::json!({
+            "skill": skill.manifest.name,
+            "runtime": "instructions",
+            "ran": false,
+            "note": "instructions-only skill: nothing to execute",
+        }));
+        return Ok(());
+    };
+    let env = vec![
+        ("SKILL_INPUT".to_string(), input.to_string()),
+        ("SKILL_NAME".to_string(), skill.manifest.name.clone()),
+        (
+            "SKILL_PATH".to_string(),
+            path.to_string_lossy().into_owned(),
+        ),
+    ];
+    let out = script::run_script(
+        path,
+        &script.path,
+        script.script_type.clone(),
+        &[],
+        input.as_bytes(),
+        &env,
+        std::time::Duration::from_millis(config.runtime.timeout_ms),
+    )
+    .await?;
+    output::emit(serde_json::json!({
+        "skill": skill.manifest.name,
+        "runtime": "script",
+        "ran": true,
+        "script": script.path,
+        "input": input_value,
+        "success": out.success,
+        "exit_code": out.exit_code,
+        "timed_out": out.timed_out,
+        "output": serde_json::from_str::<serde_json::Value>(out.stdout.trim()).ok(),
+        "stdout": out.stdout,
+        "stderr": out.stderr,
+        "duration_ms": out.duration_ms,
+    }));
+    if !out.success {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        std::process::exit(output::EXIT_FAILED);
+    }
     Ok(())
 }
 

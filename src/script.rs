@@ -284,15 +284,20 @@ pub async fn execute_script(
     };
 
     if !output.success {
-        let error_msg = if output.stderr.is_empty() {
-            match output.exit_code {
-                Some(code) => format!("Script exited with code {}", code),
-                None => "Script was terminated by a signal".to_string(),
-            }
-        } else {
-            output.stderr.trim().to_string()
+        let exit = match output.exit_code {
+            Some(code) => format!("Script exited with code {}", code),
+            None => "Script was terminated by a signal".to_string(),
         };
-        return Ok(ExecuteResult::error(error_msg).with_metadata(metadata));
+        // Keep whatever the script said about the failure: its stderr, or a
+        // (often JSON) error it printed on stdout.
+        let detail = [output.stderr.trim(), output.stdout.trim()]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .map(|t| format!("{}: {}", exit, t))
+            .unwrap_or(exit);
+        let mut result = ExecuteResult::error(detail).with_metadata(metadata);
+        result.output = serde_json::from_str(output.stdout.trim()).ok();
+        return Ok(result);
     }
 
     // Try to parse output as JSON

@@ -46,16 +46,13 @@ impl McpServer {
             }
             let reply = match serde_json::from_str::<Value>(&line) {
                 Ok(Value::Array(batch)) => {
-                    let replies: Vec<Value> = {
-                        let mut out = Vec::new();
-                        for msg in batch {
-                            if let Some(r) = self.handle(msg).await {
-                                out.push(r);
-                            }
+                    let mut replies = Vec::new();
+                    for msg in batch {
+                        if let Some(r) = self.handle(msg).await {
+                            replies.push(r);
                         }
-                        out
-                    };
-                    (!replies.is_empty()).then(|| Value::Array(replies))
+                    }
+                    (!replies.is_empty()).then_some(Value::Array(replies))
                 }
                 Ok(msg) => self.handle(msg).await,
                 Err(e) => Some(error_response(
@@ -216,28 +213,7 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(PathBuf::from)
             .unwrap_or_else(|| self.skills_dir.clone());
-        let mut skills = Vec::new();
-        let mut problems = Vec::new();
-        if dir.is_dir() {
-            let mut entries: Vec<_> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).collect();
-            entries.sort_by_key(|e| e.file_name());
-            for entry in entries {
-                let path = entry.path();
-                if !path.join("SKILL.md").is_file() {
-                    continue;
-                }
-                match LoadedSkill::from_dir(&path) {
-                    Ok(skill) => skills.push(json!({
-                        "name": skill.manifest.name,
-                        "description": skill.manifest.description,
-                        "version": skill.manifest.declared_version(),
-                        "runtime": runtime_name(&skill.runtime_type),
-                        "path": path,
-                    })),
-                    Err(e) => problems.push(json!({ "path": path, "error": e.to_string() })),
-                }
-            }
-        }
+        let (skills, problems) = local_skills(&dir)?;
         Ok((
             format!("{} skills in {}", skills.len(), dir.display()),
             json!({ "skills_dir": dir, "skills": skills, "unloadable": problems }),
@@ -400,6 +376,33 @@ impl McpServer {
     }
 }
 
+/// Skills in a directory (one level deep), plus any that failed to load.
+pub fn local_skills(dir: &Path) -> Result<(Vec<Value>, Vec<Value>)> {
+    let mut skills = Vec::new();
+    let mut problems = Vec::new();
+    if dir.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            if !path.join("SKILL.md").is_file() {
+                continue;
+            }
+            match LoadedSkill::from_dir(&path) {
+                Ok(skill) => skills.push(json!({
+                    "name": skill.manifest.name,
+                    "description": skill.manifest.description,
+                    "version": skill.manifest.declared_version(),
+                    "runtime": runtime_name(&skill.runtime_type),
+                    "path": path,
+                })),
+                Err(e) => problems.push(json!({ "path": path, "error": e.to_string() })),
+            }
+        }
+    }
+    Ok((skills, problems))
+}
+
 fn error_response(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
@@ -430,6 +433,8 @@ pub fn scan_report(result: &scan::ScanResult) -> Value {
             "message": i.message,
             "file": i.file,
             "line": i.line,
+            "rule": i.rule,
+            "snippet": i.snippet,
             "recommendation": i.recommendation,
         })).collect::<Vec<_>>(),
         "urls": result.urls_found.iter().map(|u| json!({
@@ -439,6 +444,7 @@ pub fn scan_report(result: &scan::ScanResult) -> Value {
             "reputation": u.reputation.to_string(),
         })).collect::<Vec<_>>(),
         "summary": result.summary,
+        "scanner": { "name": "kungfu", "version": env!("CARGO_PKG_VERSION") },
     })
 }
 

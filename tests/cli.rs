@@ -47,6 +47,7 @@ fn every_subcommand_has_help() {
         "tui",
         "registry",
         "auth",
+        "mcp",
     ] {
         ok(kungfu(state.path()).args([sub, "--help"]));
     }
@@ -73,7 +74,8 @@ fn authoring_loop_new_validate_scan_test_package() {
     assert!(out.status.success());
     let report: serde_json::Value = serde_json::from_slice(&out.stdout)
         .expect("scan --format json must print only JSON on stdout");
-    assert_eq!(report["status"], "CLEAN");
+    assert_eq!(report["status"], "Clean");
+    assert_eq!(report["ok"], true);
 
     let text = ok(kungfu(state.path()).arg("test").arg(&skill));
     assert!(text.contains("Exit code: 0"), "{text}");
@@ -93,7 +95,7 @@ fn scan_exits_nonzero_on_critical_findings() {
         .arg(repo_path("tests/fixtures/scan/prompt-injection"))
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(3));
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("CRITICAL"), "{text}");
     assert!(text.contains("PROMPT_INJECTION"), "{text}");
@@ -241,4 +243,152 @@ fn block_enforcement_applies_to_cli_run() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("Blocked by security scan"));
+}
+
+/// Parse stdout of a --json invocation, asserting it is exactly one object.
+fn json_out(out: &std::process::Output) -> serde_json::Value {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}):\n{stdout}"))
+}
+
+#[test]
+fn json_contract_for_agents() {
+    let state = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        kungfu(state.path())
+            .current_dir(work.path())
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let starter = repo_path("starter");
+    let starter = starter.to_str().unwrap();
+
+    // capabilities
+    let out = run(&["info"]);
+    let info = json_out(&out);
+    assert_eq!(info["ok"], true);
+    assert_eq!(info["schema_version"], 1);
+    assert!(info["agent_use"]["mcp"]["tools"].as_array().unwrap().len() >= 6);
+
+    // authoring: new -> validate -> scan -> test -> show -> list
+    let out = run(&[
+        "new",
+        "release-notes",
+        "--description",
+        "Turn a diff into release notes. Use for changelogs.",
+        "--instructions",
+        "# Release notes\n\nGroup changes into New, Improved, Fixed.",
+    ]);
+    assert!(out.status.success());
+    assert_eq!(json_out(&out)["path"], "release-notes");
+    let out = run(&["validate", "release-notes"]);
+    assert_eq!(json_out(&out)["valid"], true);
+    let out = run(&["scan", "release-notes"]);
+    assert_eq!(json_out(&out)["passed"], true);
+    let out = run(&["test", "release-notes"]);
+    assert_eq!(json_out(&out)["runtime"], "instructions");
+    let out = run(&["show", "release-notes"]);
+    let shown = json_out(&out);
+    assert_eq!(shown["source"], "local");
+    assert!(shown["skill_md"].as_str().unwrap().contains("Improved"));
+
+    let out = run(&["list", "--skills-dir", starter]);
+    let names: Vec<_> = json_out(&out)["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["echo-wasm", "hello-python", "summarize-changes"]);
+
+    // running
+    let out = run(&[
+        "run",
+        "echo-wasm",
+        "--skills-dir",
+        starter,
+        "--input",
+        r#"{"message":"hi"}"#,
+    ]);
+    assert!(out.status.success());
+    assert_eq!(json_out(&out)["output"]["echoed"], "hi");
+    let out = run(&[
+        "test",
+        &format!("{starter}/hello-python"),
+        "--input",
+        r#"{"name":"Ada"}"#,
+    ]);
+    assert_eq!(json_out(&out)["output"]["greeting"], "Hello, Ada!");
+
+    // errors are JSON too, with distinct exit codes
+    let out = run(&["run", "does-not-exist"]);
+    assert_eq!(out.status.code(), Some(4));
+    let err = json_out(&out);
+    assert_eq!(err["ok"], false);
+    assert_eq!(err["error"]["code"], "not_found");
+    assert!(err["error"]["hint"].is_string());
+
+    let bad = repo_path("tests/fixtures/scan/prompt-injection");
+    let out = run(&["scan", bad.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3));
+    let report = json_out(&out);
+    assert_eq!(report["safe_to_use"], false);
+    assert!(report["issues"][0]["rule"].is_string());
+    assert!(report["issues"][0]["snippet"].is_string());
+
+    let out = run(&["serve"]);
+    assert!(!out.status.success());
+    assert_eq!(json_out(&out)["ok"], false);
+}
+
+#[test]
+fn mcp_setup_snippets() {
+    let state = tempfile::tempdir().unwrap();
+    let out = ok(kungfu(state.path()).args(["mcp", "--setup", "codex"]));
+    assert!(out.contains("[mcp_servers.kungfu]"), "{out}");
+    let out = ok(kungfu(state.path()).args(["mcp", "--setup", "json"]));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["mcpServers"]["kungfu"]["args"][0], "mcp");
+}
+
+#[test]
+fn mcp_server_over_stdio() {
+    use std::io::Write;
+    let state = tempfile::tempdir().unwrap();
+    let mut child = kungfu(state.path())
+        .args(["mcp", "--skills-dir"])
+        .arg(repo_path("starter"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for msg in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_skill","arguments":{"skill":"echo-wasm","input":{"message":"hi"}}}}"#,
+        ] {
+            writeln!(stdin, "{msg}").unwrap();
+        }
+    }
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    let replies: Vec<serde_json::Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("every stdout line is a JSON-RPC message"))
+        .collect();
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_eq!(replies[0]["result"]["serverInfo"]["name"], "kungfu");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        replies[2]["result"]["structuredContent"]["output"]["echoed"],
+        "hi"
+    );
 }
