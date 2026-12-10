@@ -25,7 +25,7 @@ else
              -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/target/*' 2>/dev/null | sort -u)
 fi
 
-report="$RUNNER_TEMP/kungfu-scan.json"
+report=$(mktemp "$RUNNER_TEMP/kungfu-scan-XXXXXX")  # one per run, so earlier outputs stay valid
 echo "[]" > "$report"
 total_critical=0
 total_warnings=0
