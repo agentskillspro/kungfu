@@ -330,6 +330,19 @@ impl Default for ResourceLimits {
 }
 
 impl ResourceLimits {
+    /// The server's limits, tightened by whatever the skill declares (a
+    /// skill can ask for less time or memory, never more).
+    pub fn for_skill(config: &RuntimeConfig, skill: &crate::skill::LoadedSkill) -> Self {
+        let mut limits = Self::from_config(config);
+        if let Some(t) = skill.declared_limits.timeout_ms {
+            limits.timeout_ms = limits.timeout_ms.min(t.max(1));
+        }
+        if let Some(m) = skill.declared_limits.max_memory_mb {
+            limits.max_memory = limits.max_memory.min((m.max(1) as usize) * 1024 * 1024);
+        }
+        limits
+    }
+
     pub fn from_config(config: &RuntimeConfig) -> Self {
         Self {
             max_memory: (config.max_memory_mb as usize) * 1024 * 1024,

@@ -938,7 +938,7 @@ async fn execute_skill(
     enforce_scan(&state, &skill.path, &request.skill_name)?;
 
     // Determine resource limits
-    let mut limits = ResourceLimits::from_config(&state.config.runtime);
+    let mut limits = ResourceLimits::for_skill(&state.config.runtime, &skill);
 
     if let Some(timeout) = request.timeout_ms {
         limits.timeout_ms = timeout.min(limits.timeout_ms);

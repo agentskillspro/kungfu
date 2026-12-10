@@ -368,6 +368,7 @@ mod tests {
             wasm_bytes: Some(wat.as_bytes().to_vec()), // wasmtime accepts WAT text
             scripts: Vec::new(),
             all_dependencies: Vec::new(),
+            declared_limits: Default::default(),
             instructions,
         }
     }

@@ -381,9 +381,26 @@ enum Commands {
         description: Option<String>,
 
         /// Markdown instructions for SKILL.md; creates an instructions-only
-        /// skill (no example script)
-        #[arg(long)]
+        /// skill (no example script). kungfu recommends "## Instructions" and
+        /// "## Examples" sections
+        #[arg(long, conflicts_with = "instructions_file")]
         instructions: Option<String>,
+
+        /// Read the instructions from a file ("-" for stdin)
+        #[arg(long)]
+        instructions_file: Option<PathBuf>,
+
+        /// Author written to SKILL.md
+        #[arg(long)]
+        author: Option<String>,
+
+        /// Comma-separated tags written to SKILL.md
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+
+        /// Version written to SKILL.md [default: 0.1.0]
+        #[arg(long = "skill-version")]
+        skill_version: Option<String>,
     },
 
     /// Build a skill to WASM
@@ -465,13 +482,22 @@ enum Commands {
     },
 
     /// Show detailed information about a skill
+    /// Show a skill without running it: a local folder or name, or a registry entry
     Show {
-        /// Skill name
+        /// Skill name, or path to a skill folder
         skill: String,
 
-        /// Show full SKILL.md content
+        /// Print SKILL.md in full (JSON output always includes it)
         #[arg(long)]
         full: bool,
+
+        /// Print one file from the skill instead, e.g. scripts/main.py
+        #[arg(long)]
+        file: Option<String>,
+
+        /// Local skills directory [default: ./skills]
+        #[arg(short, long, env = "KUNGFU_SKILLS_DIR")]
+        skills_dir: Option<PathBuf>,
     },
 
     /// View audit log (enterprise feature)
@@ -1245,11 +1271,12 @@ async fn run() -> Result<()> {
                 let results = pm.search("")?;
                 if output::json() {
                     output::emit(serde_json::json!({
-                        "available": results.iter().map(|e| serde_json::json!({
+                        "skills": results.iter().map(|e| serde_json::json!({
                             "name": e.name,
                             "version": e.version,
                             "description": e.description,
                             "registry": e.source_registry,
+                            "source": "registry",
                         })).collect::<Vec<_>>(),
                     }));
                 } else if results.is_empty() {
@@ -1335,7 +1362,26 @@ async fn run() -> Result<()> {
             output,
             description,
             instructions,
+            instructions_file,
+            author,
+            tags,
+            skill_version,
         } => {
+            let instructions = match instructions_file {
+                Some(p) if p.as_os_str() == "-" => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+                    Some(text)
+                }
+                Some(p) => Some(std::fs::read_to_string(&p).map_err(|e| {
+                    Error::Validation(format!(
+                        "cannot read --instructions-file {}: {}",
+                        p.display(),
+                        e
+                    ))
+                })?),
+                None => instructions,
+            };
             create_skill(
                 &name,
                 &template,
@@ -1343,6 +1389,39 @@ async fn run() -> Result<()> {
                 description.as_deref(),
                 instructions.as_deref(),
             )?;
+            // Metadata flags replace the template's placeholders
+            if author.is_some() || !tags.is_empty() || skill_version.is_some() {
+                let dir = output.clone().unwrap_or_else(|| PathBuf::from(&name));
+                let path = dir.join("SKILL.md");
+                let mut text = std::fs::read_to_string(&path)?;
+                if let Some(a) = &author {
+                    text = text.replacen(
+                        "author: Your Name",
+                        &format!("author: {}", serde_json::to_string(a)?),
+                        1,
+                    );
+                }
+                if !tags.is_empty() {
+                    let list: String = tags
+                        .iter()
+                        .map(|t| {
+                            format!(
+                                "  - {}\n",
+                                serde_json::to_string(t.trim()).unwrap_or_default()
+                            )
+                        })
+                        .collect();
+                    text = text.replacen("tags:\n  - utility\n", &format!("tags:\n{}", list), 1);
+                }
+                if let Some(v) = &skill_version {
+                    text = text.replacen(
+                        "version: 0.1.0",
+                        &format!("version: {}", serde_json::to_string(v)?),
+                        1,
+                    );
+                }
+                std::fs::write(&path, text)?;
+            }
         }
 
         Commands::Build { path, release } => {
@@ -1402,12 +1481,19 @@ async fn run() -> Result<()> {
             publish_skill(&path, repo.as_deref(), pr, no_scan, no_validate, dry_run).await?;
         }
 
-        Commands::Show { skill, full } => {
+        Commands::Show {
+            skill,
+            full,
+            file,
+            skills_dir,
+        } => {
             // A local skill (path or name in the skills dir) is shown from
             // disk, read-only; otherwise look it up in the registries.
-            let skills_dir = config::expand_tilde(&config.server.skills_dir);
+            let skills_dir =
+                skills_dir.unwrap_or_else(|| config::expand_tilde(&config.server.skills_dir));
             match resolve_local_skill(&skill, &skills_dir, &config) {
-                Ok(dir) => show_local_skill(&dir, full)?,
+                Ok(dir) if file.is_some() => show_skill_file(&dir, file.as_deref().unwrap())?,
+                Ok(dir) => show_local_skill(&dir, full, &config)?,
                 Err(_) if !output::json() => show_skill(&skill, full, &config).await?,
                 Err(_) => {
                     let pm = pkgmgr::PackageManager::from_config(&config)?;
@@ -3584,7 +3670,16 @@ async fn run_skill(
     enforce_scan_cli(&skill_path, config)?;
 
     let input_json: serde_json::Value = match input_file {
-        Some(file_path) => serde_json::from_str(&std::fs::read_to_string(&file_path)?)?,
+        Some(file_path) => {
+            let text = std::fs::read_to_string(&file_path).map_err(|e| {
+                Error::Validation(format!(
+                    "cannot read --input-file {}: {}",
+                    file_path.display(),
+                    e
+                ))
+            })?;
+            serde_json::from_str(&text)?
+        }
         None => serde_json::from_str(input_str)?,
     };
     if verbose {
@@ -3594,13 +3689,14 @@ async fn run_skill(
 
     let result = match skill.runtime_type {
         RuntimeType::Wasm => {
-            let limits = ResourceLimits::from_config(&config.runtime);
+            let limits = ResourceLimits::for_skill(&config.runtime, &skill);
             WasmRuntime::new(&config.runtime)?
                 .execute(&skill, input_json, limits)
                 .await?
         }
         RuntimeType::Script => {
-            script::execute_script(&skill, &input_json, config.runtime.timeout_ms).await?
+            let timeout = ResourceLimits::for_skill(&config.runtime, &skill).timeout_ms;
+            script::execute_script(&skill, &input_json, timeout).await?
         }
         RuntimeType::None => {
             if output::json() {
@@ -4728,8 +4824,23 @@ async fn run_agent_skill_test(
     Ok(())
 }
 
+/// Print one file of a skill (never runs anything).
+fn show_skill_file(dir: &Path, file: &str) -> Result<()> {
+    let path = fsutil::safe_join(dir, file)?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| Error::SkillNotFound(format!("{}: {}", path.display(), e)))?;
+    if output::json() {
+        output::emit(serde_json::json!({ "path": path, "file": file, "content": text }));
+    } else {
+        for (i, line) in text.lines().enumerate() {
+            println!("{:>4} | {}", i + 1, line);
+        }
+    }
+    Ok(())
+}
+
 /// Show a skill from disk without running anything.
-fn show_local_skill(dir: &Path, full: bool) -> Result<()> {
+fn show_local_skill(dir: &Path, full: bool, config: &Config) -> Result<()> {
     let skill = skill::LoadedSkill::from_dir(dir)?;
     let content = std::fs::read_to_string(dir.join("SKILL.md"))?;
     let files: Vec<String> = management::list_skill_files(dir)
@@ -4746,6 +4857,7 @@ fn show_local_skill(dir: &Path, full: bool) -> Result<()> {
             "files": files,
             "scripts": skill.scripts.iter().map(|s| &s.path).collect::<Vec<_>>(),
             "input_schema": skill.manifest.input_schema,
+            "limits": mcp::effective_limits(config, &skill),
             "skill_md": content,
         }));
         return Ok(());
@@ -4785,7 +4897,7 @@ async fn test_skill_json(path: &Path, input: &str, config: &Config) -> Result<()
             return Ok(());
         }
         skill::RuntimeType::Wasm => {
-            let limits = config::ResourceLimits::from_config(&config.runtime);
+            let limits = config::ResourceLimits::for_skill(&config.runtime, &skill);
             let result = runtime::WasmRuntime::new(&config.runtime)?
                 .execute(&skill, input_value.clone(), limits)
                 .await?;
@@ -4823,11 +4935,16 @@ async fn test_skill_json(path: &Path, input: &str, config: &Config) -> Result<()
                 &[],
                 input.as_bytes(),
                 &env,
-                std::time::Duration::from_millis(config.runtime.timeout_ms),
+                std::time::Duration::from_millis(
+                    config::ResourceLimits::for_skill(&config.runtime, &skill).timeout_ms,
+                ),
             )
             .await?;
             let message = if out.timed_out {
-                format!("timed out after {} ms", config.runtime.timeout_ms)
+                format!(
+                    "timed out after {} ms",
+                    config::ResourceLimits::for_skill(&config.runtime, &skill).timeout_ms
+                )
             } else {
                 format!("{} exited with code {:?}", script.path, out.exit_code)
             };

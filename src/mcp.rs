@@ -24,7 +24,7 @@ const INSTRUCTIONS: &str = "kungfu checks and runs Agent Skills (folders with a 
 - list_skills shows what is available; read_skill returns a file with line numbers plus the skill's runtime, entrypoint and input schema, without running anything.
 - run_skill executes a skill. WebAssembly skills are sandboxed (CPU, memory and time limits; no file system; network only if declared). Python/Bash scripts run as host processes with a scrubbed environment and a time limit, so run them only after scanning.
 - create_skill writes a new skill; write_skill_file changes one file in a skill. Both return fresh validation and scan results.
-Every tool takes `skill`: a folder path (absolute or relative to the server's working directory) or the name of a skill in the skills directory.";
+Tools that act on one skill take `skill`: a folder path (absolute or relative to the server's working directory) or the name of a skill in the skills directory.";
 
 pub struct McpServer {
     skills_dir: PathBuf,
@@ -190,6 +190,10 @@ impl McpServer {
                 "{}: WARNING. Review the listed lines before using it. {}",
                 result.skill_name, result.summary
             ),
+            _ if result.files_skipped.iter().any(|f| f.file.ends_with(".wasm")) => format!(
+                "{}: no findings in its text files; its WebAssembly module was not analysed (it runs sandboxed). {}",
+                result.skill_name, result.summary
+            ),
             _ => format!("{}: no findings. {}", result.skill_name, result.summary),
         };
         Ok((summary, report))
@@ -255,12 +259,13 @@ impl McpServer {
                 "truncated": truncated,
                 "files": files,
                 "runtime": skill.as_ref().map(|s| runtime_name(&s.runtime_type)),
-                "entrypoint": skill.as_ref().and_then(|s| s.scripts.first().map(|sc| sc.path.clone())),
+                "entrypoint": skill.as_ref().and_then(|s| match s.runtime_type {
+                    RuntimeType::Wasm => Some(s.manifest.runtime.module.clone()),
+                    RuntimeType::Script => s.scripts.first().map(|sc| sc.path.clone()),
+                    RuntimeType::None => None,
+                }),
                 "input_schema": skill.as_ref().map(|s| s.manifest.input_schema.clone()),
-                "limits": {
-                    "timeout_ms": self.config.runtime.timeout_ms,
-                    "max_memory_mb": self.config.runtime.max_memory_mb,
-                },
+                "limits": skill.as_ref().map(|s| effective_limits(&self.config, s)),
             }),
         ))
     }
@@ -282,7 +287,7 @@ impl McpServer {
             }
         }
 
-        let limits = crate::config::ResourceLimits::from_config(&self.config.runtime);
+        let limits = crate::config::ResourceLimits::for_skill(&self.config.runtime, &skill);
         let result = match skill.runtime_type {
             RuntimeType::Wasm => {
                 crate::runtime::WasmRuntime::new(&self.config.runtime)?
@@ -476,6 +481,25 @@ pub fn local_skills(dir: &Path) -> Result<(Vec<Value>, Vec<Value>)> {
     Ok((skills, problems))
 }
 
+/// What a run of this skill is actually allowed, and where it comes from.
+pub fn effective_limits(config: &Config, skill: &LoadedSkill) -> Value {
+    let l = crate::config::ResourceLimits::for_skill(&config.runtime, skill);
+    let script = skill.runtime_type == RuntimeType::Script;
+    json!({
+        "timeout_ms": l.timeout_ms,
+        "max_memory_mb": if script { None } else { Some(l.max_memory / 1024 / 1024) },
+        "max_fuel": if skill.runtime_type == RuntimeType::Wasm { Some(l.max_fuel) } else { None },
+        "network": match skill.runtime_type {
+            RuntimeType::Wasm => "only if the skill declares it; private addresses blocked",
+            RuntimeType::Script => "not restricted (host process)",
+            RuntimeType::None => "n/a",
+        },
+        "source": "server [runtime] limits, tightened by the skill's skill.json runtime section",
+        "declared_by_skill": skill.declared_limits,
+        "note": if script { Some("scripts run as host processes: the time limit is enforced, memory is not") } else { None },
+    })
+}
+
 /// `skills_dir` (or the older `dir`) argument.
 fn skills_dir_arg(args: &Value) -> Option<PathBuf> {
     ["skills_dir", "dir"]
@@ -534,6 +558,12 @@ pub fn scan_report(result: &scan::ScanResult) -> Value {
         "coverage": {
             "files_scanned": result.files_scanned,
             "files_skipped": result.files_skipped,
+            // Executable code the static rules could not read: the decision
+            // says nothing about it (WASM still runs sandboxed)
+            "unanalysed_executables": result.files_skipped.iter()
+                .filter(|f| f.file.ends_with(".wasm"))
+                .map(|f| f.file.clone())
+                .collect::<Vec<_>>(),
         },
         "scanner": { "name": "kungfu", "version": env!("CARGO_PKG_VERSION") },
     })
@@ -608,7 +638,7 @@ fn tool_definitions() -> Value {
         {
             "name": "create_skill",
             "title": "Create a skill",
-            "description": "Write a new skill folder with a SKILL.md, then return its validation and scan results.",
+            "description": "Write a new skill folder with a SKILL.md, then return its validation and scan results. kungfu recommends '## Instructions' and '## Examples' sections in the instructions.",
             "inputSchema": { "type": "object", "properties": {
                 "name": { "type": "string", "description": "lowercase letters, digits and hyphens, e.g. release-notes" },
                 "description": { "type": "string", "description": "What the skill does and when an agent should use it" },
@@ -801,6 +831,14 @@ mod tests {
         .await;
         assert_eq!(escape["isError"], true);
         assert!(!dir.path().join("evil.sh").exists());
+
+        // a skill's own tighter limits apply and are reported
+        let wasm = call(&s, "read_skill", json!({ "skill": "echo-wasm" })).await;
+        let limits = &wasm["structuredContent"]["limits"];
+        assert_eq!(limits["timeout_ms"], 5000, "{limits}");
+        assert_eq!(limits["max_memory_mb"], 16, "{limits}");
+        assert_eq!(wasm["structuredContent"]["entrypoint"], "skill.wasm");
+        assert!(wasm["structuredContent"]["input_schema"]["properties"]["message"].is_object());
 
         // read_skill describes how the skill runs
         let read = call(&s, "read_skill", json!({ "skill": "hello-python" })).await;

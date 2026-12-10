@@ -402,6 +402,13 @@ pub struct SkillMetadata {
 }
 
 /// Loaded skill with all assets
+/// Resource limits a skill declares for itself.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DeclaredLimits {
+    pub timeout_ms: Option<u64>,
+    pub max_memory_mb: Option<u32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct LoadedSkill {
     /// Skill manifest (parsed from SKILL.md frontmatter)
@@ -422,6 +429,10 @@ pub struct LoadedSkill {
     /// All detected dependencies (for user display)
     #[allow(dead_code)] // populated during load; consumed by deferred dep-check
     pub all_dependencies: Vec<String>,
+
+    /// Limits the skill asks for in skill.json (`runtime.timeout_ms`,
+    /// `runtime.max_memory_mb`). They can only tighten the server's limits.
+    pub declared_limits: DeclaredLimits,
 
     /// Markdown instructions (content after frontmatter)
     pub instructions: String,
@@ -529,6 +540,25 @@ impl LoadedSkill {
             RuntimeType::None
         };
 
+        // skill.json can declare tighter limits and the I/O schemas
+        let skill_json: serde_json::Value = std::fs::read_to_string(path.join("skill.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let declared_limits = DeclaredLimits {
+            timeout_ms: skill_json["runtime"]["timeout_ms"].as_u64(),
+            max_memory_mb: skill_json["runtime"]["max_memory_mb"]
+                .as_u64()
+                .and_then(|m| u32::try_from(m).ok()),
+        };
+        let mut manifest = manifest;
+        if manifest.input_schema.is_null() && skill_json["input_schema"].is_object() {
+            manifest.input_schema = skill_json["input_schema"].clone();
+        }
+        if manifest.output_schema.is_none() && skill_json["output_schema"].is_object() {
+            manifest.output_schema = Some(skill_json["output_schema"].clone());
+        }
+
         Ok(Self {
             manifest,
             path: path.to_path_buf(),
@@ -536,6 +566,7 @@ impl LoadedSkill {
             wasm_bytes,
             scripts,
             all_dependencies,
+            declared_limits,
             instructions,
         })
     }
