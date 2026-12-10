@@ -25,6 +25,7 @@ mod error;
 mod fsutil;
 mod hostfn;
 mod management;
+mod mcp;
 mod pkgmgr;
 mod registry;
 mod runtime;
@@ -144,6 +145,22 @@ enum Commands {
         /// Don't add example skills when the skills directory is created
         #[arg(long, env = "KUNGFU_NO_EXAMPLES")]
         no_examples: bool,
+    },
+
+    /// Serve kungfu to AI agents over the Model Context Protocol (stdio)
+    ///
+    /// Gives Claude Code, Codex, Cursor and other MCP clients these tools:
+    /// scan_skill, validate_skill, list_skills, read_skill, run_skill and
+    /// create_skill. Run `kungfu mcp --setup <client>` to print the config to
+    /// add to your agent.
+    Mcp {
+        /// Directory of skills the tools work on [default: ./skills]
+        #[arg(short, long, env = "KUNGFU_SKILLS_DIR")]
+        skills_dir: Option<PathBuf>,
+
+        /// Print the configuration for an MCP client and exit
+        #[arg(long, value_parser = ["claude", "codex", "cursor", "json"])]
+        setup: Option<String>,
     },
 
     /// Execute a skill directly
@@ -759,6 +776,16 @@ async fn run() -> Result<()> {
                 config_path: config_path.clone(),
             })
             .await?;
+        }
+
+        Commands::Mcp { skills_dir, setup } => {
+            let skills_dir =
+                skills_dir.unwrap_or_else(|| config::expand_tilde(&config.server.skills_dir));
+            if let Some(client) = setup {
+                print_mcp_setup(&client, &skills_dir);
+                return Ok(());
+            }
+            mcp::McpServer::new(skills_dir, config).serve().await?;
         }
 
         Commands::Run {
@@ -2482,7 +2509,13 @@ async fn validate_skill(path: &PathBuf) -> Result<()> {
             println!("  Format: Agent Skills (SKILL.md with frontmatter)");
             println!();
 
-            validate_agent_skill(path, &skill_md_content.unwrap(), &mut errors, &mut warnings);
+            validate_agent_skill(
+                path,
+                &skill_md_content.unwrap(),
+                &mut errors,
+                &mut warnings,
+                &mut |s| print!("{}", s),
+            );
         } else {
             // Validate WASM skill format
             println!("  Format: WASM Skill");
@@ -2674,14 +2707,17 @@ fn validate_wasm_module(bytes: &[u8], errors: &mut Vec<String>, warnings: &mut V
 }
 
 /// Validate Agent Skills format (SKILL.md with YAML frontmatter)
+/// Check an Agent Skills SKILL.md. Progress text goes to `say` (stdout for
+/// the CLI, nowhere for the MCP server, where stdout is the protocol).
 fn validate_agent_skill(
     path: &Path,
     content: &str,
     errors: &mut Vec<String>,
     warnings: &mut Vec<String>,
+    say: &mut dyn FnMut(String),
 ) {
     // Parse YAML frontmatter
-    print!("  Frontmatter... ");
+    say("  Frontmatter... ".into());
     let frontmatter = if content.starts_with("---") {
         let parts: Vec<&str> = content.splitn(3, "---").collect();
         if parts.len() >= 3 {
@@ -2696,28 +2732,28 @@ fn validate_agent_skill(
     if let Some(fm) = frontmatter {
         match serde_yaml::from_str::<serde_yaml::Value>(fm) {
             Ok(yaml) => {
-                println!("OK (valid YAML)");
+                say("OK (valid YAML)\n".into());
 
                 // Check required fields
                 let required_fields = ["name", "description"];
                 let recommended_fields = ["author", "version", "tags"];
 
                 for field in required_fields {
-                    print!("    {} field... ", field);
+                    say(format!("    {} field... ", field));
                     if yaml.get(field).is_some() {
                         let value = yaml.get(field).unwrap();
                         if let Some(s) = value.as_str() {
                             if s.is_empty() || s == "TODO" || s.starts_with("TODO") {
-                                println!("WARNING (placeholder value)");
+                                say("WARNING (placeholder value)\n".into());
                                 warnings.push(format!("Field '{}' has placeholder value", field));
                             } else {
-                                println!("OK");
+                                say("OK\n".into());
                             }
                         } else {
-                            println!("OK");
+                            say("OK\n".into());
                         }
                     } else {
-                        println!("MISSING");
+                        say("MISSING\n".into());
                         errors.push(format!(
                             "Required field '{}' is missing from frontmatter",
                             field
@@ -2726,11 +2762,11 @@ fn validate_agent_skill(
                 }
 
                 for field in recommended_fields {
-                    print!("    {} field... ", field);
+                    say(format!("    {} field... ", field));
                     if yaml.get(field).is_some() {
-                        println!("OK");
+                        say("OK\n".into());
                     } else {
-                        println!("MISSING (recommended)");
+                        say("MISSING (recommended)\n".into());
                         warnings.push(format!(
                             "Recommended field '{}' is missing from frontmatter",
                             field
@@ -2739,17 +2775,17 @@ fn validate_agent_skill(
                 }
             }
             Err(e) => {
-                println!("INVALID");
+                say("INVALID\n".into());
                 errors.push(format!("Invalid YAML frontmatter: {}", e));
             }
         }
     } else {
-        println!("MISSING");
+        say("MISSING\n".into());
         errors.push("SKILL.md must start with YAML frontmatter (---)".to_string());
     }
 
     // Check markdown content
-    print!("  Markdown content... ");
+    say("  Markdown content... ".into());
     let body_start = if content.starts_with("---") {
         content.find("---").and_then(|first| {
             content[first + 3..]
@@ -2766,17 +2802,17 @@ fn validate_agent_skill(
         let char_count = body.len();
 
         if line_count < 10 {
-            println!("WARNING ({} lines - too short)", line_count);
+            say(format!("WARNING ({} lines - too short)\n", line_count));
             warnings.push(
                 "SKILL.md body is too short (< 10 lines) - add more instructions".to_string(),
             );
         } else if line_count > 500 {
-            println!("WARNING ({} lines - very long)", line_count);
+            say(format!("WARNING ({} lines - very long)\n", line_count));
             warnings.push(
                 "SKILL.md is very long (> 500 lines) - consider breaking into sections".to_string(),
             );
         } else {
-            println!("OK ({} lines, {} chars)", line_count, char_count);
+            say(format!("OK ({} lines, {} chars)\n", line_count, char_count));
         }
 
         // Check for recommended sections
@@ -2792,16 +2828,16 @@ fn validate_agent_skill(
             warnings.push("SKILL.md is missing 'Instructions' section".to_string());
         }
     } else {
-        println!("ERROR");
+        say("ERROR\n".into());
         errors.push("Could not parse markdown body".to_string());
     }
 
     // Check directory structure
-    println!();
-    println!("  Directory structure:");
+    say("\n".into());
+    say("  Directory structure:\n".into());
 
     let scripts_dir = path.join("scripts");
-    print!("    scripts/... ");
+    say("    scripts/... ".into());
     if scripts_dir.exists() && scripts_dir.is_dir() {
         // Count and validate scripts
         let scripts: Vec<_> = std::fs::read_dir(&scripts_dir)
@@ -2814,10 +2850,10 @@ fn validate_agent_skill(
             .unwrap_or_default();
 
         if scripts.is_empty() {
-            println!("EMPTY");
+            say("EMPTY\n".into());
             warnings.push("scripts/ directory exists but is empty".to_string());
         } else {
-            println!("OK ({} file(s))", scripts.len());
+            say(format!("OK ({} file(s))\n", scripts.len()));
 
             // Check each script
             for script in &scripts {
@@ -2827,47 +2863,47 @@ fn validate_agent_skill(
                     .and_then(|n| n.to_str())
                     .unwrap_or("unknown");
 
-                print!("      {}... ", script_name);
+                say(format!("      {}... ", script_name));
 
                 // Check if script has proper extension or shebang
                 let ext = script_path.extension().and_then(|e| e.to_str());
                 let valid_extensions = ["py", "sh", "bash", "js", "ts", "rb"];
 
                 if valid_extensions.iter().any(|e| ext == Some(e)) {
-                    println!("OK");
+                    say("OK\n".into());
                 } else if let Ok(content) = std::fs::read_to_string(&script_path) {
                     if content.starts_with("#!") {
-                        println!("OK (has shebang)");
+                        say("OK (has shebang)\n".into());
                     } else {
-                        println!("WARNING (no extension or shebang)");
+                        say("WARNING (no extension or shebang)\n".into());
                         warnings.push(format!(
                             "Script '{}' has no recognized extension or shebang",
                             script_name
                         ));
                     }
                 } else {
-                    println!("WARNING (could not read)");
+                    say("WARNING (could not read)\n".into());
                 }
             }
         }
     } else {
-        println!("NOT FOUND (optional)");
+        say("NOT FOUND (optional)\n".into());
     }
 
     let references_dir = path.join("references");
-    print!("    references/... ");
+    say("    references/... ".into());
     if references_dir.exists() {
-        println!("OK");
+        say("OK\n".into());
     } else {
-        println!("NOT FOUND (optional)");
+        say("NOT FOUND (optional)\n".into());
     }
 
     let assets_dir = path.join("assets");
-    print!("    assets/... ");
+    say("    assets/... ".into());
     if assets_dir.exists() {
-        println!("OK");
+        say("OK\n".into());
     } else {
-        println!("NOT FOUND (optional)");
+        say("NOT FOUND (optional)\n".into());
     }
 }
 
@@ -4333,6 +4369,43 @@ async fn run_agent_skill_test(
     }
 
     Ok(())
+}
+
+/// Print how to register `kungfu mcp` with an MCP client.
+fn print_mcp_setup(client: &str, skills_dir: &Path) {
+    let dir = skills_dir
+        .canonicalize()
+        .unwrap_or_else(|_| skills_dir.to_path_buf());
+    let dir = dir.display();
+    match client {
+        "claude" => {
+            println!("# Claude Code: run this once");
+            println!("claude mcp add kungfu -- kungfu mcp --skills-dir {}", dir);
+        }
+        "codex" => {
+            println!("# Codex: add to ~/.codex/config.toml");
+            println!("[mcp_servers.kungfu]");
+            println!("command = \"kungfu\"");
+            println!("args = [\"mcp\", \"--skills-dir\", \"{}\"]", dir);
+        }
+        _ => {
+            if client == "cursor" {
+                println!("// Cursor: add to .cursor/mcp.json (or ~/.cursor/mcp.json)");
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "mcpServers": {
+                        "kungfu": {
+                            "command": "kungfu",
+                            "args": ["mcp", "--skills-dir", dir.to_string()]
+                        }
+                    }
+                }))
+                .unwrap_or_default()
+            );
+        }
+    }
 }
 
 /// Refuse to run a skill the scanner blocks when `[scan] enforce = "block"`,
