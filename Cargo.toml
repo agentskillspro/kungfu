@@ -12,7 +12,7 @@ license = "MIT"
 homepage = "https://kungfu.agentskillspro.com"
 repository = "https://github.com/agentskillspro/kungfu"
 readme = "README.md"
-rust-version = "1.88"
+rust-version = "1.97"
 # Only what `cargo install` needs. The web UI ships pre-built (web-ui/dist is
 # gitignored, so it must be built before `cargo publish`; CI does that).
 include = [
@@ -47,8 +47,8 @@ embedded-ui = ["dep:rust-embed", "dep:mime_guess"]
 mimalloc = { version = "0.1", default-features = false }
 
 # WASM Runtime
-wasmtime = "27"
-wasmtime-wasi = "27"
+wasmtime = "51"
+wasmtime-wasi = "51"
 
 # Web Server
 axum = { version = "0.7", features = ["macros"] }
@@ -95,7 +95,7 @@ thiserror = "2"
 anyhow = "1"
 async-trait = "0.1"
 parking_lot = "0.12"
-lru = "0.12"
+lru = "0.18"
 uuid = { version = "1", features = ["v4", "v7"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
@@ -104,8 +104,8 @@ hex = "0.4"
 dirs = "5"
 
 # Package Manager
-rusqlite = { version = "0.32", features = ["bundled"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
 
 # TUI

@@ -34,6 +34,9 @@
   timeout, output captured without deadlocks.
 - No public bind without an API key; same-origin CORS by default; constant-time
   key comparison; path traversal and zip-slip closed; rate limiting fixed.
+- Dependencies carry no known advisories (`cargo audit`, `npm audit`): the
+  sandbox runs on Wasmtime 51 (was 27), zip 9, rusqlite 0.44. Building from
+  source needs Rust 1.97 or newer.
 
 **Registry**
 - `registry build-index` produces an installable registry (index + packages);

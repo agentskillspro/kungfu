@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tracing::debug;
 use wasmtime::*;
-use wasmtime_wasi::pipe::MemoryOutputPipe;
-use wasmtime_wasi::preview1::{self, WasiP1Ctx};
+use wasmtime_wasi::p1::{self, WasiP1Ctx};
+use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::WasiCtxBuilder;
 
 use crate::config::{ResourceLimits, RuntimeConfig};
@@ -179,9 +179,16 @@ fn run_module(
 
     let stdout = MemoryOutputPipe::new(limits.max_output_bytes);
     let stderr = MemoryOutputPipe::new(limits.max_output_bytes);
+    // No preopened directories, no args, no host environment and no
+    // sockets: the skill's only way out is kungfu's own host functions
+    // (which enforce the network policy). The socket switches are off by
+    // default too, but are set here so a WASI default change can't open them.
     let wasi = WasiCtxBuilder::new()
         .stdout(stdout.clone())
         .stderr(stderr.clone())
+        .allow_tcp(false)
+        .allow_udp(false)
+        .allow_ip_name_lookup(false)
         .build_p1();
 
     let store_limits = StoreLimitsBuilder::new()
@@ -216,7 +223,7 @@ fn run_module(
     store.epoch_deadline_trap();
 
     let mut linker = Linker::new(engine);
-    preview1::add_to_linker_sync(&mut linker, |ctx: &mut SkillContext| &mut ctx.wasi)
+    p1::add_to_linker_sync(&mut linker, |ctx: &mut SkillContext| &mut ctx.wasi)
         .map_err(|e| Error::WasmRuntime(format!("Failed to add WASI: {}", e)))?;
     hostfn::add_host_functions(&mut linker)
         .map_err(|e| Error::WasmRuntime(format!("Failed to add host functions: {}", e)))?;
@@ -471,6 +478,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.status, "error");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn wasi_has_no_filesystem_or_sockets() {
+        // fd 3 would be the first preopened directory or socket. There are
+        // none, so each call must fail (non-zero errno) rather than reach
+        // the host: list a preopen, open /etc/passwd (rights: fd_read),
+        // accept a connection.
+        let wat = r#"(module
+            (import "wasi_snapshot_preview1" "fd_prestat_get"
+                (func $prestat (param i32 i32) (result i32)))
+            (import "wasi_snapshot_preview1" "path_open"
+                (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+            (import "wasi_snapshot_preview1" "sock_accept"
+                (func $accept (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 512) "/etc/passwd")
+            (data (i32.const 2048) "\0f\00\00\00{\"denied\":true}")
+            (data (i32.const 3072) "\10\00\00\00{\"denied\":false}")
+            (func (export "execute") (param i32 i32) (result i32)
+                (if (result i32)
+                    (i32.and
+                        (i32.and
+                            (i32.ne (call $prestat (i32.const 3) (i32.const 0)) (i32.const 0))
+                            (i32.ne
+                                (call $open (i32.const 3) (i32.const 0) (i32.const 512)
+                                    (i32.const 11) (i32.const 0) (i64.const 2)
+                                    (i64.const 0) (i32.const 0) (i32.const 64))
+                                (i32.const 0)))
+                        (i32.ne (call $accept (i32.const 3) (i32.const 0) (i32.const 64))
+                            (i32.const 0)))
+                    (then (i32.const 2048))
+                    (else (i32.const 3072)))))"#;
+        let result = runtime()
+            .execute(
+                &wat_skill(wat),
+                serde_json::json!({}),
+                limits(5_000, 64 << 20),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert_eq!(result.output, Some(serde_json::json!({"denied": true})));
     }
 
     #[tokio::test(flavor = "multi_thread")]

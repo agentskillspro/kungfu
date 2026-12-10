@@ -166,7 +166,7 @@ impl AuditLog {
         ).map_err(|e| Error::Internal(format!("Failed to prepare query: {}", e)))?;
 
         let entries = stmt
-            .query_map([limit], |row| {
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| {
                 Ok(AuditEntry {
                     id: row.get(0)?,
                     timestamp: DateTime::parse_from_rfc3339(&row.get::<_, String>(1)?)
