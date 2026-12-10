@@ -346,7 +346,6 @@ enum Commands {
         skill: String,
     },
 
-    /// List skills
     /// List skills: the local skills directory and installed packages
     List {
         /// Local skills directory [default: ./skills]
@@ -718,6 +717,28 @@ async fn run() -> Result<()> {
             e.exit();
         }
     };
+    // Behave like other Unix CLIs when the reader goes away (`kungfu show |
+    // head`): exit quietly on SIGPIPE instead of panicking in println!.
+    // Only for commands that just print: anything that writes to a child
+    // process's stdin (run, test) or a socket (serve) must keep handling
+    // EPIPE as an error instead of being killed by the signal.
+    #[cfg(unix)]
+    if matches!(
+        cli.command,
+        Commands::Show { .. }
+            | Commands::List { .. }
+            | Commands::Info
+            | Commands::Scan { .. }
+            | Commands::Validate { .. }
+            | Commands::Audit { .. }
+            | Commands::Search { .. }
+    ) {
+        // SAFETY: restores the default disposition of SIGPIPE before any
+        // threads that rely on it exist; no memory is involved.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
     let scan_json = matches!(&cli.command, Commands::Scan { format, .. } if format == "json");
     output::set_json(cli.json || scan_json);
 
@@ -4946,7 +4967,10 @@ async fn test_skill_json(path: &Path, input: &str, config: &Config) -> Result<()
                     config::ResourceLimits::for_skill(&config.runtime, &skill).timeout_ms
                 )
             } else {
-                format!("{} exited with code {:?}", script.path, out.exit_code)
+                match out.exit_code {
+                    Some(code) => format!("{} exited with code {}", script.path, code),
+                    None => format!("{} was terminated by a signal", script.path),
+                }
             };
             (
                 serde_json::json!({

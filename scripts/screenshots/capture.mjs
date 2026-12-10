@@ -75,6 +75,10 @@ function captureCli() {
     join(cliOut, "scan.txt"),
     show("kungfu scan ./invoice-helper", cli(["scan", join(skills, "invoice-helper")]).replaceAll(skills + "/", "./")),
   );
+  writeFileSync(
+    join(cliOut, "scan-json.txt"),
+    show("kungfu scan ./invoice-helper --json", cli(["scan", join(skills, "invoice-helper"), "--json"]).replaceAll(skills + "/", "./")),
+  );
   writeFileSync(join(cliOut, "scan-clean.txt"), show("kungfu scan ./contract-review", cli(["scan", join(skills, "contract-review")]).replaceAll(skills + "/", "./")));
   writeFileSync(
     join(cliOut, "test.txt"),
