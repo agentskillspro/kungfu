@@ -81,7 +81,7 @@ struct Cli {
 
     /// Print results as one JSON object on stdout (errors too). For agents
     /// and scripts; see "Exit codes" below
-    #[arg(long, global = true, env = "KUNGFU_JSON")]
+    #[arg(long, global = true, env = "KUNGFU_JSON", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
     json: bool,
 
     /// Log format: "pretty" (default on a terminal) or "json"
@@ -113,7 +113,7 @@ enum Commands {
         port: Option<u16>,
 
         /// Don't watch the skills directory for changes
-        #[arg(long, env = "KUNGFU_NO_HOT_RELOAD")]
+        #[arg(long, env = "KUNGFU_NO_HOT_RELOAD", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
         no_hot_reload: bool,
 
         /// TLS certificate file (PEM format) - enables HTTPS
@@ -129,7 +129,7 @@ enum Commands {
         api_key: Option<String>,
 
         /// Allow listening on a non-loopback address without an API key
-        #[arg(long, env = "KUNGFU_INSECURE_NO_AUTH")]
+        #[arg(long, env = "KUNGFU_INSECURE_NO_AUTH", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
         insecure_no_auth: bool,
 
         /// Browser origin allowed to call the API (repeatable, or comma
@@ -151,11 +151,11 @@ enum Commands {
 
         /// Use X-Forwarded-For / X-Real-IP for rate limiting (only behind a
         /// proxy you control)
-        #[arg(long, env = "KUNGFU_TRUST_PROXY")]
+        #[arg(long, env = "KUNGFU_TRUST_PROXY", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
         trust_proxy: bool,
 
         /// Enable Prometheus metrics at /metrics
-        #[arg(long, env = "KUNGFU_METRICS")]
+        #[arg(long, env = "KUNGFU_METRICS", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
         metrics: bool,
 
         /// Append audit entries as JSON lines to this file
@@ -167,15 +167,15 @@ enum Commands {
         static_dir: Option<PathBuf>,
 
         /// Don't add example skills when the skills directory is created
-        #[arg(long, env = "KUNGFU_NO_EXAMPLES")]
+        #[arg(long, env = "KUNGFU_NO_EXAMPLES", value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::SetTrue)]
         no_examples: bool,
     },
 
     /// Serve kungfu to AI agents over the Model Context Protocol (stdio)
     ///
     /// Gives Claude Code, Codex, Cursor and other MCP clients these tools:
-    /// scan_skill, validate_skill, list_skills, read_skill, run_skill and
-    /// create_skill. Run `kungfu mcp --setup <client>` to print the config to
+    /// scan_skill, validate_skill, list_skills, read_skill, run_skill,
+    /// create_skill and write_skill_file. Run `kungfu mcp --setup <client>` to print the config to
     /// add to your agent.
     Mcp {
         /// Directory of skills the tools work on [default: ./skills]
@@ -666,8 +666,34 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<()> {
-    let cli = Cli::parse();
-    output::set_json(cli.json);
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            let informational = matches!(
+                e.kind(),
+                ErrorKind::DisplayHelp
+                    | ErrorKind::DisplayVersion
+                    | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            );
+            if !informational && output::json_requested() {
+                output::set_json(true);
+                output::emit_failure(
+                    serde_json::json!({}),
+                    "usage",
+                    e.to_string()
+                        .lines()
+                        .next()
+                        .unwrap_or("invalid command line"),
+                    Some("see `kungfu <command> --help`"),
+                );
+                output::exit(2);
+            }
+            e.exit();
+        }
+    };
+    let scan_json = matches!(&cli.command, Commands::Scan { format, .. } if format == "json");
+    output::set_json(cli.json || scan_json);
 
     // Initialize logging
     let json_logs = match cli.log_format.as_deref() {
@@ -875,15 +901,23 @@ async fn run() -> Result<()> {
                 }
                 let (errors, warnings) = mcp::validate_dir(&path);
                 let valid = errors.is_empty();
-                output::emit(serde_json::json!({
+                let report = serde_json::json!({
                     "path": path,
                     "valid": valid,
                     "errors": errors,
                     "warnings": warnings,
-                    "note": "checks structure only; use `kungfu scan` to check safety",
-                }));
-                if !valid {
-                    std::process::exit(output::EXIT_FAILED);
+                    "note": "errors break the Agent Skills format; warnings are kungfu's recommendations. Structure only: use `kungfu scan` to check safety",
+                });
+                if valid {
+                    output::emit(report);
+                } else {
+                    output::emit_failure(
+                        report,
+                        "invalid",
+                        "the skill has format errors",
+                        Some("fix the listed errors"),
+                    );
+                    output::exit(output::EXIT_FAILED);
                 }
             } else {
                 validate_skill(&path).await?;
@@ -1342,9 +1376,9 @@ async fn run() -> Result<()> {
             let has_wasm = skill::LoadedSkill::from_dir(&path)
                 .map(|s| s.wasm_bytes.is_some())
                 .unwrap_or(false);
-            if is_agent_skill && !has_wasm && output::json() {
+            if output::json() {
                 enforce_scan_cli(&path, &config)?;
-                test_script_json(&path, input.as_deref().unwrap_or("{}"), &config).await?;
+                test_skill_json(&path, input.as_deref().unwrap_or("{}"), &config).await?;
             } else if is_agent_skill && (input.is_some() || interactive || show_skill || !has_wasm)
             {
                 // Run Agent Skills format testing
@@ -3127,7 +3161,7 @@ fn print_info(config: &Config, config_path: Option<&Path>) {
             "mcp": {
                 "command": "kungfu mcp --skills-dir <dir>",
                 "setup": "kungfu mcp --setup claude|codex|cursor|json",
-                "tools": ["scan_skill", "validate_skill", "list_skills", "read_skill", "run_skill", "create_skill"],
+                "tools": ["scan_skill", "validate_skill", "list_skills", "read_skill", "run_skill", "create_skill", "write_skill_file"],
             },
         },
         "http_api": {
@@ -3397,7 +3431,19 @@ async fn scan_skill_command(
                 Err(e) => serde_json::json!({ "error": e.to_string() }),
             };
         }
-        output::emit(report);
+        if failed {
+            output::emit_failure(
+                report,
+                "blocked",
+                &format!(
+                    "findings at or above --fail-on {}: {}",
+                    fail_on, result.summary
+                ),
+                Some("read the issues; decision \"reject\" means do not use this skill"),
+            );
+        } else {
+            output::emit(report);
+        }
     } else {
         print_scan_result(&result, verbose);
         match &deep {
@@ -3478,9 +3524,7 @@ async fn scan_skill_command(
     audit::log_scan(&result.skill_name, deep.is_some(), !failed, &scan_details);
 
     if failed {
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        std::process::exit(output::EXIT_BLOCKED);
+        output::exit(output::EXIT_BLOCKED);
     }
     Ok(())
 }
@@ -3580,22 +3624,26 @@ async fn run_skill(
 
     let ok = result.status == "ok";
     if output::json() {
-        output::emit(serde_json::json!({
+        let report = serde_json::json!({
             "skill": skill.manifest.name,
             "runtime": runtime_label(&skill.runtime_type),
             "status": result.status,
             "output": result.output,
-            "error": result.error,
             "logs": result.metadata.logs,
             "duration_ms": result.metadata.duration_ms,
             "fuel_consumed": result.metadata.fuel_consumed,
-        }));
-        if !ok {
-            use std::io::Write;
-            let _ = std::io::stdout().flush();
-            std::process::exit(output::EXIT_FAILED);
+        });
+        if ok {
+            output::emit(report);
+            return Ok(());
         }
-        return Ok(());
+        output::emit_failure(
+            report,
+            "execution_failed",
+            result.error.as_deref().unwrap_or("the skill failed"),
+            None,
+        );
+        output::exit(output::EXIT_FAILED);
     }
 
     if !ok {
@@ -4720,58 +4768,96 @@ fn show_local_skill(dir: &Path, full: bool) -> Result<()> {
     Ok(())
 }
 
-/// `kungfu test --json` for script and instructions-only skills: run the
-/// entry script once and report everything as one JSON object.
-async fn test_script_json(path: &Path, input: &str, config: &Config) -> Result<()> {
+/// `kungfu test --json`: run the skill once with the input and report
+/// everything as one JSON object (any runtime).
+async fn test_skill_json(path: &Path, input: &str, config: &Config) -> Result<()> {
     let skill = skill::LoadedSkill::from_dir(path)?;
     let input_value: serde_json::Value = serde_json::from_str(input)?;
-    let Some(script) = skill.scripts.first() else {
-        output::emit(serde_json::json!({
-            "skill": skill.manifest.name,
-            "runtime": "instructions",
-            "ran": false,
-            "note": "instructions-only skill: nothing to execute",
-        }));
-        return Ok(());
+
+    let (report, success, message) = match skill.runtime_type {
+        skill::RuntimeType::None => {
+            output::emit(serde_json::json!({
+                "skill": skill.manifest.name,
+                "runtime": "instructions",
+                "ran": false,
+                "note": "instructions-only skill: nothing to execute",
+            }));
+            return Ok(());
+        }
+        skill::RuntimeType::Wasm => {
+            let limits = config::ResourceLimits::from_config(&config.runtime);
+            let result = runtime::WasmRuntime::new(&config.runtime)?
+                .execute(&skill, input_value.clone(), limits)
+                .await?;
+            let ok = result.status == "ok";
+            (
+                serde_json::json!({
+                    "skill": skill.manifest.name,
+                    "runtime": "wasm",
+                    "ran": true,
+                    "input": input_value,
+                    "success": ok,
+                    "output": result.output,
+                    "logs": result.metadata.logs,
+                    "duration_ms": result.metadata.duration_ms,
+                    "fuel_consumed": result.metadata.fuel_consumed,
+                }),
+                ok,
+                result.error.unwrap_or_else(|| "the skill failed".into()),
+            )
+        }
+        skill::RuntimeType::Script => {
+            let script = &skill.scripts[0];
+            let env = vec![
+                ("SKILL_INPUT".to_string(), input.to_string()),
+                ("SKILL_NAME".to_string(), skill.manifest.name.clone()),
+                (
+                    "SKILL_PATH".to_string(),
+                    path.to_string_lossy().into_owned(),
+                ),
+            ];
+            let out = script::run_script(
+                path,
+                &script.path,
+                script.script_type.clone(),
+                &[],
+                input.as_bytes(),
+                &env,
+                std::time::Duration::from_millis(config.runtime.timeout_ms),
+            )
+            .await?;
+            let message = if out.timed_out {
+                format!("timed out after {} ms", config.runtime.timeout_ms)
+            } else {
+                format!("{} exited with code {:?}", script.path, out.exit_code)
+            };
+            (
+                serde_json::json!({
+                    "skill": skill.manifest.name,
+                    "runtime": "script",
+                    "ran": true,
+                    "script": script.path,
+                    "input": input_value,
+                    "success": out.success,
+                    "exit_code": out.exit_code,
+                    "timed_out": out.timed_out,
+                    "output": serde_json::from_str::<serde_json::Value>(out.stdout.trim()).ok(),
+                    "stdout": out.stdout,
+                    "stderr": out.stderr,
+                    "duration_ms": out.duration_ms,
+                }),
+                out.success,
+                message,
+            )
+        }
     };
-    let env = vec![
-        ("SKILL_INPUT".to_string(), input.to_string()),
-        ("SKILL_NAME".to_string(), skill.manifest.name.clone()),
-        (
-            "SKILL_PATH".to_string(),
-            path.to_string_lossy().into_owned(),
-        ),
-    ];
-    let out = script::run_script(
-        path,
-        &script.path,
-        script.script_type.clone(),
-        &[],
-        input.as_bytes(),
-        &env,
-        std::time::Duration::from_millis(config.runtime.timeout_ms),
-    )
-    .await?;
-    output::emit(serde_json::json!({
-        "skill": skill.manifest.name,
-        "runtime": "script",
-        "ran": true,
-        "script": script.path,
-        "input": input_value,
-        "success": out.success,
-        "exit_code": out.exit_code,
-        "timed_out": out.timed_out,
-        "output": serde_json::from_str::<serde_json::Value>(out.stdout.trim()).ok(),
-        "stdout": out.stdout,
-        "stderr": out.stderr,
-        "duration_ms": out.duration_ms,
-    }));
-    if !out.success {
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        std::process::exit(output::EXIT_FAILED);
+    if success {
+        output::emit(report);
+        Ok(())
+    } else {
+        output::emit_failure(report, "execution_failed", &message, None);
+        output::exit(output::EXIT_FAILED);
     }
-    Ok(())
 }
 
 /// Print how to register `kungfu mcp` with an MCP client.

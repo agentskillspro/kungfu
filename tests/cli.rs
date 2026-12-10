@@ -336,7 +336,9 @@ fn json_contract_for_agents() {
     let out = run(&["scan", bad.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(3));
     let report = json_out(&out);
-    assert_eq!(report["safe_to_use"], false);
+    assert_eq!(report["decision"], "reject");
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["error"]["code"], "blocked");
     assert!(report["issues"][0]["rule"].is_string());
     assert!(report["issues"][0]["snippet"].is_string());
 
@@ -386,7 +388,7 @@ fn mcp_server_over_stdio() {
         .collect();
     assert_eq!(replies.len(), 3, "{replies:?}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "kungfu");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
     assert_eq!(
         replies[2]["result"]["structuredContent"]["output"]["echoed"],
         "hi"

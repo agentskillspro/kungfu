@@ -8,6 +8,13 @@
 - One-line installs: cargo, npm (`npx`), a verified install script, Docker
   (`ghcr.io/agentskillspro/kungfu`) and prebuilt binaries for 5 platforms.
 
+**For AI agents**
+- `kungfu mcp`: scan, validate, list, read, run and create skills as MCP tools
+  (Claude Code, Codex, Cursor); `--setup` prints the client config.
+- `--json` on scan, validate, run, test, new, list, show, info and audit, with
+  JSON errors and stable exit codes (3 = blocked by findings or policy,
+  4 = not found); `info --json` describes the capabilities.
+
 **Scanning**
 - Prompt-injection detection (instruction override, concealment from the user,
   credential exfiltration, role override, hidden HTML instructions) and

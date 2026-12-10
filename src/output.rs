@@ -105,3 +105,37 @@ pub fn report_error(error: &Error) -> i32 {
     }
     exit
 }
+
+/// Print a result for an operation that ran but did not succeed (a failing
+/// script, an invalid skill, a blocking scan): the full result plus
+/// `"ok": false` and an error object, so `ok` always matches the exit code.
+pub fn emit_failure(mut value: Value, code: &str, message: &str, hint: Option<&str>) {
+    if let Value::Object(map) = &mut value {
+        map.insert("ok".into(), json!(false));
+        map.insert("schema_version".into(), json!(SCHEMA_VERSION));
+        map.insert(
+            "error".into(),
+            json!({ "code": code, "message": message, "hint": hint }),
+        );
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).unwrap_or_default()
+    );
+}
+
+/// Exit with `code` after flushing stdout.
+pub fn exit(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    std::process::exit(code)
+}
+
+/// Whether JSON output was asked for, looking at raw arguments (used when
+/// the command line itself failed to parse).
+pub fn json_requested() -> bool {
+    std::env::args().any(|a| a == "--json")
+        || std::env::var("KUNGFU_JSON")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false)
+}

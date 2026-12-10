@@ -68,9 +68,10 @@ as JSON lines to a file for your SIEM. (One API key is shared, so entries name a
 per-user identity comes with SSO, which is on the roadmap.) `kungfu audit` shows the CLI's own history of
 installs, scans and publishes.
 
-**Works with the agents you already use.** kungfu finds skills in `.claude/skills` and `.agent/skills`, in
-the project and in your home directory. `GET /v1/skills/prompt-xml` gives an agent a ready-made skills
-block to put in its prompt.
+**Let your agents vet and run skills themselves.** `kungfu mcp` gives Claude Code, Codex and Cursor tools
+to scan, validate, read, run and create skills, and every CLI command an agent needs has `--json` output and
+stable exit codes. kungfu also finds skills in `.claude/skills` and `.agent/skills`, and
+`GET /v1/skills/prompt-xml` gives an agent a ready-made skills block for its prompt.
 
 ## See it
 
@@ -102,6 +103,40 @@ to install from an internal mirror.
 
 > The crate is called `kungfu-skills` because `kungfu` on crates.io is an unrelated project. Both install a
 > binary named `kungfu`, so cargo will refuse to install one over the other.
+
+## Use it from an AI agent
+
+kungfu is built to be driven by agents as well as people.
+
+**As MCP tools.** `kungfu mcp` serves the Model Context Protocol over stdio, so your agent can vet and run
+skills itself: `scan_skill`, `validate_skill`, `list_skills`, `read_skill`, `run_skill`, `create_skill` and
+`write_skill_file`.
+The server also tells the model when to use them: scan before adopting, and the scan's `decision` is
+`accept`, `review` or `reject`.
+
+```bash
+claude mcp add kungfu -- kungfu mcp --skills-dir ~/skills        # Claude Code
+kungfu mcp --setup codex    # prints the [mcp_servers.kungfu] block for ~/.codex/config.toml
+kungfu mcp --setup cursor   # prints .cursor/mcp.json
+```
+
+Tools that change things (`run_skill`, `create_skill`, `write_skill_file`) need your approval in most clients.
+`codex exec` runs non-interactively and cancels them unless you pass `--approve-for-me`.
+
+**As a CLI.** Add `--json` (or set `KUNGFU_JSON=1`) and `scan`, `validate`, `run`, `test`, `new`, `list`,
+`show`, `info` and `audit` print exactly one JSON object on stdout; errors come back as
+`{"ok": false, "error": {"code", "message", "hint"}}`. Exit codes are stable: 0 ok, 1 failed, 2 invalid
+command line, 3 blocked (scan findings at `--fail-on`, or policy), 4 not found. `kungfu info --json`
+describes all of this, and `kungfu --help` ends with the same summary.
+
+```bash
+kungfu scan ./incoming/skill --json            # decision (accept/review/reject), issues with rule ids and snippets
+kungfu run hello-python --input '{"name":"Ada"}' --json
+kungfu new release-notes --description "..." --instructions "..." --json
+```
+
+A script skill gets its input as JSON in `$SKILL_INPUT` and on stdin, prints its result (ideally JSON) on
+stdout, and exits non-zero on failure.
 
 ## Common tasks
 

@@ -20,6 +20,19 @@ pub struct ScanResult {
     pub urls_found: Vec<UrlInfo>,
     pub patterns_found: Vec<PatternMatch>,
     pub summary: String,
+    /// Files that were read and checked
+    #[serde(default)]
+    pub files_scanned: Vec<String>,
+    /// Files present but not checked, with the reason
+    #[serde(default)]
+    pub files_skipped: Vec<SkippedFile>,
+}
+
+/// A file the scanner did not read, and why.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkippedFile {
+    pub file: String,
+    pub reason: String,
 }
 
 /// Overall security status
@@ -85,13 +98,27 @@ fn reveal_hidden(line: &str) -> String {
         .collect()
 }
 
-/// What to do about a pattern finding, by category.
+/// What to do about a pattern finding: specific to the rule where we can be,
+/// otherwise by category.
 fn recommendation_for(category: IssueCategory, name: &str) -> String {
+    let specific = match name {
+        "eval" | "exec" | "compile" => "Executes code built at runtime; make sure none of it can come from the user, a file or the network",
+        "os.system" | "os.popen" => "Runs a shell command line, so any untrusted text in it can inject commands; prefer subprocess with a fixed argument list",
+        "subprocess" => "Runs another program; check which program and arguments, and that untrusted input cannot choose them",
+        "pipe_to_shell" => "Downloads code and runs it in one step; download, verify a checksum, then run",
+        "curl" | "wget" => "Fetches from the network; check the host is documented and expected",
+        "file_read_sensitive" => "Reads credentials or secrets; a skill should never need them",
+        "path_traversal" => "Uses ../ to reach outside the skill's folder",
+        "document_write" | "innerhtml" => "Writes HTML into a page; escape anything untrusted",
+        _ => "",
+    };
+    if !specific.is_empty() {
+        return specific.to_string();
+    }
     match category {
         IssueCategory::PromptInjection => "Remove text aimed at the model: a skill should not tell the agent to ignore its instructions, hide what it does, change its role or send data anywhere".into(),
-        IssueCategory::DangerousPattern => format!("{name} runs code chosen at runtime; call a fixed command with an argument list instead, or explain why it is needed"),
-        IssueCategory::NetworkAccess => "Check the skill only contacts hosts it documents, and never pipes a download into a shell".into(),
-        IssueCategory::FileAccess => "Skills should not read credentials or files outside their own folder".into(),
+        IssueCategory::NetworkAccess => "Check the skill only contacts hosts it documents".into(),
+        IssueCategory::FileAccess => "Skills should not read files outside their own folder".into(),
         IssueCategory::Obfuscation => "Decode and read the hidden content before trusting it".into(),
         _ => format!("Review this use of {name}"),
     }
@@ -457,7 +484,24 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
     let mut patterns_found = Vec::new();
 
     // Collect all files to scan
-    let files_to_scan = collect_files_to_scan(skill_path)?;
+    let (files_to_scan, files_not_scanned) = collect_files_to_scan(skill_path)?;
+    let relative = |p: &Path| {
+        p.strip_prefix(skill_path)
+            .unwrap_or(p)
+            .to_string_lossy()
+            .to_string()
+    };
+    let files_scanned: Vec<String> = files_to_scan.iter().map(|p| relative(p)).collect();
+    let files_skipped: Vec<SkippedFile> = files_not_scanned
+        .iter()
+        .map(|p| SkippedFile {
+            file: relative(p),
+            reason: match p.extension().and_then(|e| e.to_str()) {
+                Some("wasm") => "WebAssembly module: not analysed (it runs in the sandbox)".into(),
+                _ => "not a text format the scanner reads".into(),
+            },
+        })
+        .collect();
 
     // Get dangerous patterns
     let patterns = get_dangerous_patterns();
@@ -634,11 +678,13 @@ pub fn scan_skill(skill_path: &Path) -> Result<ScanResult> {
         urls_found,
         patterns_found,
         summary,
+        files_scanned,
+        files_skipped,
     })
 }
 
 /// Collect all files to scan in a skill directory
-fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
+fn collect_files_to_scan(skill_path: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     /// Text formats a skill is made of. Anything under scripts/ is scanned
     /// whatever its extension, and hidden files are included: the loader
     /// will run `scripts/.payload.sh` just as happily as `scripts/run.sh`.
@@ -649,7 +695,12 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
     /// Directories that are build output or VCS metadata, not skill content.
     const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules"];
 
-    fn walk_dir(dir: &Path, in_scripts: bool, files: &mut Vec<PathBuf>) -> Result<()> {
+    fn walk_dir(
+        dir: &Path,
+        in_scripts: bool,
+        files: &mut Vec<PathBuf>,
+        skipped: &mut Vec<PathBuf>,
+    ) -> Result<()> {
         if !dir.is_dir() {
             return Ok(());
         }
@@ -663,7 +714,7 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
 
             if file_type.is_dir() {
                 if !SKIP_DIRS.contains(&name.as_ref()) {
-                    walk_dir(&path, in_scripts || name == "scripts", files)?;
+                    walk_dir(&path, in_scripts || name == "scripts", files, skipped)?;
                 }
             } else if file_type.is_file() {
                 let has_text_ext = path
@@ -673,6 +724,8 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
                     .unwrap_or(false);
                 if name == "SKILL.md" || has_text_ext || in_scripts {
                     files.push(path);
+                } else {
+                    skipped.push(path);
                 }
             }
         }
@@ -680,8 +733,9 @@ fn collect_files_to_scan(skill_path: &Path) -> Result<Vec<PathBuf>> {
     }
 
     let mut files = Vec::new();
-    walk_dir(skill_path, false, &mut files)?;
-    Ok(files)
+    let mut skipped = Vec::new();
+    walk_dir(skill_path, false, &mut files, &mut skipped)?;
+    Ok((files, skipped))
 }
 
 /// Check URL reputation (basic local check)
