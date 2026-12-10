@@ -246,7 +246,8 @@ impl ScanStore {
         let rows = stmt
             .query_map([], |row| {
                 let status: String = row.get(0)?;
-                let count: usize = row.get(1)?;
+                // COUNT(*) is never negative; SQLite hands it back as i64.
+                let count = usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
                 Ok((status, count))
             })
             .map_err(|e| Error::Internal(format!("Query error: {}", e)))?;

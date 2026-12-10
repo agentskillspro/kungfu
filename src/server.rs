@@ -551,6 +551,11 @@ pub async fn run(server_config: ServerConfig) -> Result<()> {
         // Load TLS configuration
         // Install the process-wide crypto provider before building the
         // TLS config (no-op if something already installed one).
+        // rustls 0.23.48 deprecated the ring provider because it has no
+        // post-quantum key exchange. kungfu stays on ring deliberately: it is
+        // the provider reqwest already links, and compiling in a second one
+        // (aws-lc-rs) would make rustls unable to pick a default.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let rustls_config = axum_server::tls_rustls::RustlsConfig::from_pem_file(
             &tls_config.cert_path,
