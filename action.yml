@@ -1,0 +1,61 @@
+name: kungfu skill scan
+description: Block malicious Agent Skills in pull requests. Scans every SKILL.md skill for prompt injection, credential theft, curl|sh and hidden characters, and annotates the lines.
+author: AgentSkillsPro
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  path:
+    description: Folder to search for skills (any folder with a SKILL.md, at any depth), or a single skill folder
+    required: false
+    default: "."
+  fail-on:
+    description: "Fail the job when a skill has findings at this level: critical, warning or never"
+    required: false
+    default: critical
+  version:
+    description: kungfu version to install (e.g. 0.1.0), "latest", or "source" to build this action's own source; falls back to source when no release binary exists
+    required: false
+    default: latest
+  kungfu-bin:
+    description: Path to a kungfu binary to use instead of installing one
+    required: false
+    default: ""
+
+outputs:
+  decision:
+    description: "Worst decision across all skills: accept, review or reject (none when no skills were found)"
+    value: ${{ steps.scan.outputs.decision }}
+  skills:
+    description: Number of skills scanned
+    value: ${{ steps.scan.outputs.skills }}
+  critical:
+    description: Total critical findings
+    value: ${{ steps.scan.outputs.critical }}
+  warnings:
+    description: Total warning findings
+    value: ${{ steps.scan.outputs.warnings }}
+  report:
+    description: Path to a JSON file with every skill's full scan report
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install kungfu
+      id: install
+      shell: bash
+      env:
+        KUNGFU_VERSION: ${{ inputs.version }}
+        KUNGFU_BIN_INPUT: ${{ inputs.kungfu-bin }}
+      run: '"$GITHUB_ACTION_PATH/action/install.sh"'
+
+    - name: Scan skills
+      id: scan
+      shell: bash
+      env:
+        KUNGFU: ${{ steps.install.outputs.bin }}
+        SCAN_PATH: ${{ inputs.path }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: '"$GITHUB_ACTION_PATH/action/scan.sh"'

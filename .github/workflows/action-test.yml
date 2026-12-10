@@ -1,0 +1,108 @@
+name: Action
+
+# Tests the kungfu GitHub Action (action.yml) against the scanner fixtures.
+
+on:
+  push:
+    branches: [main]
+    paths: [action.yml, "action/**", install.sh, "src/**", Cargo.toml, Cargo.lock, "tests/fixtures/scan/**", .github/workflows/action-test.yml]
+  pull_request:
+    paths: [action.yml, "action/**", install.sh, "src/**", Cargo.toml, Cargo.lock, "tests/fixtures/scan/**", .github/workflows/action-test.yml]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  behaviour:
+    name: Pass, fail and annotate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+        # No web UI needed: the scanner is all the action uses.
+
+      - name: Clean skill passes
+        id: clean
+        uses: ./
+        with:
+          path: tests/fixtures/scan/clean
+          fail-on: warning
+          kungfu-bin: target/debug/kungfu
+
+      - name: Malicious skills fail the job
+        id: malicious
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/scan
+          kungfu-bin: target/debug/kungfu
+
+      - name: fail-on never reports without failing
+        id: never
+        uses: ./
+        with:
+          path: tests/fixtures/scan
+          fail-on: never
+          kungfu-bin: target/debug/kungfu
+
+      - name: Folder without skills passes
+        id: empty
+        uses: ./
+        with:
+          path: src
+          kungfu-bin: target/debug/kungfu
+
+      - name: Invalid fail-on is rejected
+        id: invalid
+        continue-on-error: true
+        uses: ./
+        with:
+          path: tests/fixtures/scan/clean
+          fail-on: sometimes
+          kungfu-bin: target/debug/kungfu
+
+      - name: Check outcomes and outputs
+        env:
+          CLEAN: ${{ toJSON(steps.clean.outputs) }}
+          MALICIOUS: ${{ toJSON(steps.malicious.outputs) }}
+          MALICIOUS_OUTCOME: ${{ steps.malicious.outcome }}
+          NEVER: ${{ toJSON(steps.never.outputs) }}
+          EMPTY: ${{ toJSON(steps.empty.outputs) }}
+          INVALID_OUTCOME: ${{ steps.invalid.outcome }}
+        run: |
+          set -euo pipefail
+          check() { if [ "$2" != "$3" ]; then echo "::error::$1: expected '$3', got '$2'"; exit 1; fi; echo "ok: $1 = $2"; }
+          check "clean decision" "$(jq -r .decision <<<"$CLEAN")" accept
+          check "clean skills" "$(jq -r .skills <<<"$CLEAN")" 1
+          check "malicious outcome" "$MALICIOUS_OUTCOME" failure
+          check "malicious decision" "$(jq -r .decision <<<"$MALICIOUS")" reject
+          check "malicious skills" "$(jq -r .skills <<<"$MALICIOUS")" 6
+          [ "$(jq -r .critical <<<"$MALICIOUS")" -gt 0 ] || { echo "::error::expected critical findings"; exit 1; }
+          check "never decision" "$(jq -r .decision <<<"$NEVER")" reject
+          check "empty skills" "$(jq -r .skills <<<"$EMPTY")" 0
+          check "empty decision" "$(jq -r .decision <<<"$EMPTY")" none
+          check "invalid fail-on outcome" "$INVALID_OUTCOME" failure
+          report=$(jq -r .report <<<"$NEVER")
+          check "report entries" "$(jq length "$report")" 6
+          check "report has rules" "$(jq -r '[.[].issues[].rule] | index("pipe_to_shell") != null' "$report")" true
+
+  install:
+    name: Install path (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the latest release binary, or builds from source if there is none
+      - name: Scan with the installed kungfu
+        id: scan
+        uses: ./
+        with:
+          path: tests/fixtures/scan/clean
+      - name: Check
+        run: test "${{ steps.scan.outputs.decision }}" = accept

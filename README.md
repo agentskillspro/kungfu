@@ -38,7 +38,8 @@ kungfu scan ./their-skill
      ❌ [DANGEROUS_PATTERN] pipe_to_shell: Downloaded content piped into a shell (scripts/setup.sh:3)
 ```
 
-The command exits non-zero on critical findings, so you can put it in CI.
+The command exits non-zero on critical findings, so you can put it in CI, or use the
+[GitHub Action](#block-bad-skills-in-pull-requests) to annotate the offending lines in a pull request.
 
 ## What you get
 
@@ -143,10 +144,35 @@ stdout, and exits non-zero on failure.
 ### Scan a skill you were sent
 
 ```bash
-kungfu scan ./skill                    # human-readable; exit code 1 on critical findings
+kungfu scan ./skill                    # human-readable; exit code 3 on critical findings
 kungfu scan ./skill --format json      # for CI and scripts
 kungfu scan ./skill --deep --llm-base-url http://localhost:11434/v1 --llm-model llama3.1   # offline LLM review
 ```
+
+### Block bad skills in pull requests
+
+The kungfu GitHub Action scans every skill (any folder with a `SKILL.md`) in the repository, fails the
+check on critical findings, and puts each finding on the line that caused it, with a summary table on
+the run page.
+
+```yaml
+# .github/workflows/skills.yml
+name: Skills
+on: [pull_request]
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: agentskillspro/kungfu@v0
+        with:
+          path: skills          # default: the whole repository
+          fail-on: critical     # or warning, or never (report only)
+```
+
+Outputs: `decision` (`accept`, `review` or `reject`, the worst across all skills), `skills`, `critical`,
+`warnings`, and `report` (a JSON file with every skill's full scan). Inputs `version` pins a kungfu
+release and `kungfu-bin` uses a binary you already have.
 
 ### Serve skills to your team
 

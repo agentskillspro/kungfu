@@ -8,7 +8,8 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Full versions only: the moving major tag (v0) used by the GitHub Action must not trigger a release
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
 
 env:
   CARGO_TERM_COLOR: always
@@ -132,6 +133,14 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+      - name: Move the major tag (uses agentskillspro/kungfu@v0)
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          major="${GITHUB_REF_NAME%%.*}"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major" -f sha="$GITHUB_SHA" -F force=true \
+            || gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$major" -f sha="$GITHUB_SHA"
 
   crates-io:
     name: crates.io

@@ -21,6 +21,8 @@
   `curl | sh` detection, each tagged with a category.
 - `scan --format json` prints only JSON; `scan --deep` works with any
   OpenAI-compatible endpoint, including local models.
+- GitHub Action (`uses: agentskillspro/kungfu@v0`): scans every skill in a
+  pull request, fails on critical findings and annotates the lines.
 - `[scan] enforce = "block"` refuses skills with critical findings on install,
   create, edit and execute.
 
