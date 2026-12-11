@@ -51,19 +51,19 @@ wasmtime = "51"
 wasmtime-wasi = "51"
 
 # Web Server
-axum = { version = "0.7", features = ["macros"] }
-axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+axum = { version = "0.8", features = ["macros"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 # One TLS crypto provider (ring, which reqwest already uses), installed at
 # startup; with two compiled in, rustls can't pick a default and panics.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
-tower_governor = "0.4"
+tower-http = { version = "0.7", features = ["cors", "trace", "fs"] }
+tower_governor = "0.8"
 
 # Metrics
-metrics = "0.24"
+metrics = "0.25"
 # Only the recorder; /metrics is served by kungfu itself (no push gateway)
-metrics-exporter-prometheus = { version = "0.16", default-features = false }
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 
 # Async Runtime
 tokio = { version = "1", features = ["full"] }
@@ -72,7 +72,7 @@ tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"
-toml = "0.8"
+toml = "1.2"
 
 # CLI
 clap = { version = "4", features = ["derive", "env"] }
@@ -85,7 +85,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # File watching
-notify = "7"
+notify = "9"
 
 # HTTP Client (for host functions)
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
@@ -94,34 +94,34 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-feature
 thiserror = "2"
 anyhow = "1"
 async-trait = "0.1"
-parking_lot = "0.12"
-lru = "0.18"
+parking_lot = "0.13"
+lru = "0.19"
 uuid = { version = "1", features = ["v4", "v7"] }
 chrono = { version = "0.4", features = ["serde"] }
-base64 = "0.22"
-sha2 = "0.10"
+base64 = "0.23"
+sha2 = "0.11"
 hex = "0.4"
-dirs = "5"
+dirs = "7"
 
 # Package Manager
 rusqlite = { version = "0.44", features = ["bundled"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # AgentSkillsPro registry: .tar.zst bundles with Ed25519-signed digests
 tar = "0.4"
-zstd = { version = "0.13", default-features = false }
-ed25519-dalek = "2"
+zstd = { version = "0.14", default-features = false }
+ed25519-dalek = "3"
 tempfile = "3"
 
 # TUI
-ratatui = "0.29"
-crossterm = "0.28"
+ratatui = "0.30"
+crossterm = "0.29"
 tui-textarea = "0.7"
 
 # OpenAI API
-async-openai = "0.27"
+async-openai = "0.43"
 
 # System info
-gethostname = "0.4"
+gethostname = "1.1"
 
 # Embedded Web UI (only compiled in with the `embedded-ui` feature)
 rust-embed = { version = "8", optional = true }
@@ -133,7 +133,7 @@ libc = "0.2"
 [dev-dependencies]
 tempfile = "3"
 wiremock = "0.6"
-rcgen = "0.13"
+rcgen = "0.14"
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
