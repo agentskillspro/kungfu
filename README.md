@@ -209,13 +209,17 @@ readiness check.
 kungfu registry add --name asp --url https://api.agentskillspro.com --type agentskillspro
 kungfu search "release notes"          # live search; paid skills show their price
 kungfu install release-notes
+
+kungfu login                           # for skills you bought and your workspace's private skills
 ```
 
 Every install is checked before anything is written: the bundle must match the sha256 the marketplace
 published, and carry a valid Ed25519 signature from one of the keys at
 `/.well-known/asp-pubkey.json`. Then kungfu scans it like any other download. Free public skills need
-no account. For paid skills you've bought, or your workspace's private ones, set `ASP_API_KEY` (the
-same key the `asp` CLI uses) or `kungfu auth api-key asp --key aspk_...`. A self-hosted copy of the
+no account. For paid skills you've bought, or your workspace's private ones, run `kungfu login`: it
+prints a link and a code to approve in the browser, then saves the workspace key it is issued (it also
+adds the `asp` registry if you haven't). In CI, set `ASP_API_KEY` instead (the same key the `asp` CLI
+uses). `kungfu logout` removes the saved key; revoke it in the AgentSkillsPro console if it was lost. A self-hosted copy of the
 AgentSkillsPro API works the same way, with its URL.
 
 ### Run an internal registry

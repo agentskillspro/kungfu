@@ -384,6 +384,116 @@ impl Client<'_> {
     }
 }
 
+/// `POST /v1/auth/device/start`: where to approve a sign-in.
+#[derive(Debug, Deserialize)]
+pub struct DeviceStart {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default = "default_interval")]
+    pub interval: u64,
+    #[serde(default = "default_expiry")]
+    pub expires_in: u64,
+}
+
+fn default_interval() -> u64 {
+    5
+}
+
+fn default_expiry() -> u64 {
+    600
+}
+
+/// An approved sign-in: a workspace API key (`aspk_...`).
+#[derive(Debug, Deserialize)]
+pub struct DeviceGrant {
+    pub token: String,
+    pub workspace_id: String,
+}
+
+/// Sign in with the device flow (RFC 8628): `show` is told where the user
+/// approves the sign-in, then this polls at the server's pace until it is
+/// approved, denied or expires.
+pub async fn device_login(
+    http: &reqwest::Client,
+    base: &str,
+    show: impl FnOnce(&DeviceStart),
+) -> Result<DeviceGrant> {
+    let base = base.trim_end_matches('/');
+    let resp = http
+        .post(format!("{base}/v1/auth/device/start"))
+        .send()
+        .await
+        .map_err(|e| Error::Http(format!("cannot reach {base}: {e}")))?;
+    match resp.status() {
+        s if s.is_success() => {}
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            return Err(Error::Http(
+                "too many sign-in attempts from this address; try again later".into(),
+            ))
+        }
+        reqwest::StatusCode::NOT_FOUND => {
+            return Err(Error::Http(format!(
+                "{base} has no sign-in endpoint; is it an AgentSkillsPro API?"
+            )))
+        }
+        s => {
+            return Err(Error::Http(format!(
+                "{base} refused to start a sign-in ({s})"
+            )))
+        }
+    }
+    let start: DeviceStart = resp
+        .json()
+        .await
+        .map_err(|e| Error::Http(format!("unexpected sign-in response from {base}: {e}")))?;
+    show(&start);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(start.expires_in);
+    let mut interval = std::time::Duration::from_secs(start.interval.max(1));
+    loop {
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Validation(
+                "the sign-in expired before it was approved; run `kungfu login` again".into(),
+            ));
+        }
+        tokio::time::sleep(interval).await;
+        let resp = http
+            .post(format!("{base}/v1/auth/device/poll"))
+            .json(&serde_json::json!({ "device_code": start.device_code }))
+            .send()
+            .await
+            .map_err(|e| Error::Http(format!("lost contact with {base}: {e}")))?;
+        match resp.status().as_u16() {
+            200 => {
+                return resp
+                    .json()
+                    .await
+                    .map_err(|e| Error::Http(format!("unexpected sign-in grant: {e}")))
+            }
+            // Still waiting for the user.
+            428 => {}
+            // Polling too fast: back off as RFC 8628 says.
+            429 => interval += std::time::Duration::from_secs(5),
+            403 => {
+                return Err(Error::Validation(
+                    "the sign-in was denied in the browser".into(),
+                ))
+            }
+            410 => {
+                return Err(Error::Validation(
+                    "the sign-in expired before it was approved; run `kungfu login` again".into(),
+                ))
+            }
+            s => {
+                return Err(Error::Http(format!(
+                    "unexpected {s} from {base} while waiting for approval"
+                )))
+            }
+        }
+    }
+}
+
 /// Slugs are lowercase letters, digits and dashes; anything else is not a
 /// marketplace skill (and must not reach a URL path).
 fn valid_slug(slug: &str) -> bool {

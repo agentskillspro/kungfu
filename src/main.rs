@@ -570,6 +570,36 @@ enum Commands {
     /// Manage authentication for registries
     #[command(subcommand)]
     Auth(AuthCommands),
+
+    /// Sign in to AgentSkillsPro, so skills you bought and your workspace's
+    /// private skills install
+    #[command(
+        after_help = "Opens a sign-in link for you to approve in the browser, then saves the \
+workspace API key it issues to the config file (mode 600) under the registry's name.\n\
+With no AgentSkillsPro registry configured, adds one named \"asp\" for --url.\n\
+Free public skills install without signing in."
+    )]
+    Login {
+        /// AgentSkillsPro registry to sign in to (default: the one configured)
+        #[arg(long)]
+        registry: Option<String>,
+
+        /// API to use when no AgentSkillsPro registry is configured yet
+        #[arg(
+            long,
+            env = "ASP_API_URL",
+            default_value = "https://api.agentskillspro.com"
+        )]
+        url: String,
+    },
+
+    /// Remove the saved AgentSkillsPro key. The key stays valid until you
+    /// revoke it in the AgentSkillsPro console
+    Logout {
+        /// AgentSkillsPro registry to sign out of (default: the one configured)
+        #[arg(long)]
+        registry: Option<String>,
+    },
 }
 
 /// Registry management subcommands
@@ -761,6 +791,8 @@ async fn run() -> Result<()> {
         cli.command,
         Commands::Registry(RegistryCommands::Add { .. } | RegistryCommands::Remove { .. })
             | Commands::Auth(_)
+            | Commands::Login { .. }
+            | Commands::Logout { .. }
     );
     let (mut config, config_path) = match &cli.config {
         Some(path) if edits_config && !path.exists() => (Config::default(), Some(path.clone())),
@@ -790,6 +822,8 @@ async fn run() -> Result<()> {
             Commands::Pin { .. } | Commands::Unpin { .. } => Some("pin/unpin"),
             Commands::Registry(_) => Some("registry"),
             Commands::Auth(_) => Some("auth"),
+            Commands::Login { .. } => Some("login"),
+            Commands::Logout { .. } => Some("logout"),
             _ => None,
         };
         if let Some(name) = name {
@@ -1597,6 +1631,40 @@ async fn run() -> Result<()> {
         Commands::Auth(cmd) => {
             handle_auth_command(cmd, &config, config_path.as_deref())?;
         }
+
+        Commands::Login { registry, url } => {
+            login(&config, config_path.as_deref(), registry.as_deref(), &url).await?;
+        }
+
+        Commands::Logout { registry } => {
+            let target = asp_registry(&config, registry.as_deref())?.ok_or_else(|| {
+                Error::Config(
+                    "no AgentSkillsPro registry is configured, so nobody is signed in".into(),
+                )
+            })?;
+            let had_key = config
+                .auth
+                .api_keys
+                .get(&target.name)
+                .is_some_and(|k| !k.is_empty());
+            if had_key {
+                let path = config::edit_config_file(config_path.as_deref(), |t| {
+                    set_auth_value(t, &["auth", "api_keys", &target.name], None)
+                })?;
+                audit::log_auth_change(&format!("signed out of '{}'", target.name));
+                println!(
+                    "Signed out of '{}' (key removed from {}).",
+                    target.name,
+                    path.display()
+                );
+                println!("The key still exists on the workspace; revoke it in the AgentSkillsPro console if it was lost.");
+            } else {
+                println!("Not signed in to '{}'.", target.name);
+            }
+            if std::env::var("ASP_API_KEY").is_ok_and(|k| !k.is_empty()) {
+                println!("Note: ASP_API_KEY is set in this shell, so kungfu still uses that key.");
+            }
+        }
     }
 
     Ok(())
@@ -1857,6 +1925,113 @@ async fn handle_registry_command(
 }
 
 /// Handle auth subcommands
+/// The AgentSkillsPro registry a login applies to: the one named, else the
+/// only one configured. `None` when there is none (and none was named).
+fn asp_registry(config: &Config, name: Option<&str>) -> Result<Option<config::RegistryConfig>> {
+    let mut candidates: Vec<config::RegistryConfig> = config
+        .registry
+        .iter()
+        .filter(|r| r.registry_type == config::RegistryType::AgentSkillsPro)
+        .cloned()
+        .collect();
+    // KUNGFU_REGISTRY + KUNGFU_REGISTRY_TYPE=agentskillspro, with no config entry
+    let from_env = config::RegistryConfig::default();
+    if from_env.enabled
+        && from_env.registry_type == config::RegistryType::AgentSkillsPro
+        && !candidates.iter().any(|r| r.name == from_env.name)
+    {
+        candidates.push(from_env);
+    }
+    match name {
+        Some(name) => match candidates.into_iter().find(|r| r.name == name) {
+            Some(r) => Ok(Some(r)),
+            None if config.registry.iter().any(|r| r.name == name) => Err(Error::Config(format!(
+                "registry '{name}' is not an AgentSkillsPro registry"
+            ))),
+            None => Ok(None),
+        },
+        None => match candidates.len() {
+            0 => Ok(None),
+            1 => Ok(candidates.pop()),
+            _ => Err(Error::Config(format!(
+                "several AgentSkillsPro registries are configured ({}); choose one with --registry",
+                candidates
+                    .iter()
+                    .map(|r| r.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        },
+    }
+}
+
+/// `kungfu login`: device sign-in, then save the issued key.
+async fn login(
+    config: &Config,
+    config_path: Option<&Path>,
+    registry: Option<&str>,
+    url: &str,
+) -> Result<()> {
+    let existing = asp_registry(config, registry)?;
+    let (name, base, add) = match &existing {
+        Some(r) => (r.name.clone(), r.url.clone(), false),
+        None => (registry.unwrap_or("asp").to_string(), url.to_string(), true),
+    };
+    if config.registry.iter().any(|r| r.name == name) && add {
+        return Err(Error::Config(format!(
+            "registry '{name}' exists but is not an AgentSkillsPro registry"
+        )));
+    }
+
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent(concat!("kungfu/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| Error::Internal(format!("HTTP client: {e}")))?;
+    let grant = asp::device_login(&http, &base, |start| {
+        let link = format!(
+            "{}?code={}",
+            start.verification_uri,
+            start.user_code.replace(' ', "")
+        );
+        eprintln!("Sign in to AgentSkillsPro ({base}):");
+        eprintln!();
+        eprintln!("  Open:  {link}");
+        eprintln!("  Code:  {}", start.user_code);
+        eprintln!();
+        eprintln!("Waiting for approval... (Ctrl-C to cancel)");
+    })
+    .await?;
+
+    let path = config::edit_config_file(config_path, |t| {
+        if add {
+            let entry = config::RegistryConfig {
+                name: name.clone(),
+                url: base.clone(),
+                enabled: true,
+                registry_type: config::RegistryType::AgentSkillsPro,
+                ..config::RegistryConfig::default()
+            };
+            let value = toml::Value::try_from(&entry)
+                .map_err(|e| Error::Config(format!("cannot serialise registry: {e}")))?;
+            config::registry_array(t)?.push(value);
+        }
+        set_auth_value(t, &["auth", "api_keys", &name], Some(grant.token.clone()))
+    })?;
+    audit::log_auth_change(&format!("signed in to '{}' ({})", name, grant.workspace_id));
+    println!(
+        "Signed in to workspace {} on '{}'. Key saved to {} (mode 600).",
+        grant.workspace_id,
+        name,
+        path.display()
+    );
+    if add {
+        println!("Added registry '{name}' ({base}).");
+    }
+    println!("Skills you bought and your workspace's private skills now install: `kungfu install <skill>`.");
+    Ok(())
+}
+
 fn handle_auth_command(
     cmd: AuthCommands,
     config: &Config,

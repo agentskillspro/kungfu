@@ -463,3 +463,122 @@ async fn key_saved_with_auth_api_key_is_used() {
         "Bearer aspk_saved"
     );
 }
+
+/// Mount the device-login endpoints: one "pending" poll, then `final_status`.
+async fn mount_device_flow(server: &MockServer, final_status: u16, final_body: Value) {
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device/start"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "device_code": "dev-secret", "user_code": "WDJB-MJHT",
+            "verification_uri": "https://console.example/device",
+            "interval": 1, "expires_in": 60
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device/poll"))
+        .respond_with(
+            ResponseTemplate::new(428).set_body_json(json!({"status": "authorization_pending"})),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/device/poll"))
+        .respond_with(ResponseTemplate::new(final_status).set_body_json(final_body))
+        .with_priority(2)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn login_adds_the_registry_saves_the_key_and_installs_use_it() {
+    let api = Api::signed(good_bundle()).await;
+    mount_device_flow(
+        &api.server,
+        200,
+        json!({"status": "granted", "token": "aspk_from_login", "token_type": "bearer",
+               "workspace_id": "ws_e2e"}),
+    )
+    .await;
+    let state = tempfile::tempdir().unwrap();
+    let config = state.path().join("kungfu.toml");
+    let kf = |args: &[&str]| {
+        kungfu(state.path())
+            .arg("--config")
+            .arg(&config)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    let out = kf(&["login", "--url", &api.server.uri()]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("WDJB-MJHT"), "{}", text(&out));
+    assert!(text(&out).contains("code=WDJB-MJHT"), "{}", text(&out));
+    assert!(
+        text(&out).contains("Signed in to workspace ws_e2e on 'asp'"),
+        "{}",
+        text(&out)
+    );
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        saved.contains("registry_type = \"agentskillspro\""),
+        "{saved}"
+    );
+    assert!(saved.contains("asp = \"aspk_from_login\""), "{saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "config holding a key must not be group/world readable"
+        );
+    }
+
+    let out = kf(&["install", SLUG]);
+    assert!(out.status.success(), "{}", text(&out));
+    let requests = api.server.received_requests().await.unwrap();
+    let download = requests
+        .iter()
+        .find(|r| r.url.path() == format!("/v1/skills/{SLUG}/download"))
+        .unwrap();
+    assert_eq!(
+        download.headers.get("authorization").unwrap(),
+        "Bearer aspk_from_login"
+    );
+
+    // Logging in again reuses the registry; logout removes only the key.
+    let out = kf(&["login"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert_eq!(saved.matches("[[registry]]").count(), 1, "{saved}");
+    let out = kf(&["logout"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let saved = std::fs::read_to_string(&config).unwrap();
+    assert!(!saved.contains("aspk_from_login"), "{saved}");
+    assert!(
+        saved.contains("registry_type = \"agentskillspro\""),
+        "{saved}"
+    );
+}
+
+#[tokio::test]
+async fn denied_login_saves_nothing() {
+    let server = MockServer::start().await;
+    mount_device_flow(&server, 403, json!({"status": "denied"})).await;
+    let state = tempfile::tempdir().unwrap();
+    let config = state.path().join("kungfu.toml");
+    let out = kungfu(state.path())
+        .arg("--config")
+        .arg(&config)
+        .args(["login", "--url", &server.uri()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).contains("denied"), "{}", text(&out));
+    assert!(!config.exists());
+}

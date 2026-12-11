@@ -23,7 +23,8 @@
   OpenAI-compatible endpoint, including local models.
 - Install from the AgentSkillsPro marketplace (`registry add --type
   agentskillspro`): live search with prices, and installs that verify the
-  bundle's sha256 and Ed25519 signature before scanning it.
+  bundle's sha256 and Ed25519 signature before scanning it. `kungfu login`
+  signs in with a browser-approved code, for bought and private skills.
 - `search` and `install` now reach live registries (skills.sh too), not only
   downloaded indexes.
 - GitHub Action (`uses: agentskillspro/kungfu@v0`): scans every skill in a
