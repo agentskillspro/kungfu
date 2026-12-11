@@ -42,6 +42,17 @@ test-utils = []
 # the real UI.
 embedded-ui = ["dep:rust-embed", "dep:mime_guess"]
 
+# `cargo binstall kungfu-skills` downloads the release binary (built with the
+# web UI embedded) instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/kungfu-{ target }.tar.gz"
+bin-dir = "kungfu-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/kungfu-{ target }.zip"
+pkg-fmt = "zip"
+
 [dependencies]
 # Memory Allocator
 mimalloc = { version = "0.1", default-features = false }

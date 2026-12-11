@@ -1,10 +1,13 @@
 name: Release
 
 # Push a tag like v0.1.0. Builds binaries for 5 platforms (web UI embedded),
-# creates the GitHub release, then publishes to crates.io, ghcr.io and npm.
+# creates the GitHub release, then publishes to crates.io, ghcr.io and npm,
+# and updates the Homebrew formula in agentskillspro/homebrew-tap.
 #
 # Needs repository secrets CARGO_REGISTRY_TOKEN and NPM_TOKEN, and the
-# @agentskillspro npm organisation. ghcr.io uses GITHUB_TOKEN.
+# @agentskillspro npm organisation. ghcr.io uses GITHUB_TOKEN. Homebrew needs
+# HOMEBREW_TAP_TOKEN (contents: write on agentskillspro/homebrew-tap) and is
+# skipped with a warning without it.
 
 on:
   push:
@@ -226,3 +229,32 @@ jobs:
           npm publish npm-out/kungfu --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  homebrew:
+    name: Homebrew tap
+    needs: [verify, github-release]
+    # Prereleases stay out of the tap.
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update Formula/kungfu.rb to the release binaries
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning title=Homebrew::HOMEBREW_TAP_TOKEN is not set; the tap was not updated"
+            exit 0
+          fi
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D .
+          git clone -q "https://x-access-token:${TAP_TOKEN}@github.com/agentskillspro/homebrew-tap.git" tap
+          scripts/release/homebrew-formula.sh "$VERSION" SHA256SUMS > tap/Formula/kungfu.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/kungfu.rb
+          if git diff --cached --quiet; then echo "formula unchanged"; exit 0; fi
+          git commit -q -m "kungfu ${VERSION}: install the release binaries"
+          git push -q origin HEAD

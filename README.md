@@ -93,7 +93,8 @@ There is also a REPL (`kungfu repl <skill>`).
 
 | | |
 |---|---|
-| **Cargo** | `cargo install kungfu-skills` (the command is `kungfu`) |
+| **Homebrew** | `brew install agentskillspro/tap/kungfu` (macOS and Linux) |
+| **Cargo** | `cargo binstall kungfu-skills` (prebuilt), or `cargo install kungfu-skills` to compile; the command is `kungfu` |
 | **npm** | `npx @agentskillspro/kungfu serve` |
 | **Script** | `curl -fsSL https://raw.githubusercontent.com/agentskillspro/kungfu/main/install.sh \| sh` |
 | **Docker** | `docker run -p 8400:8400 -e KUNGFU_API_KEY=change-me ghcr.io/agentskillspro/kungfu` |
