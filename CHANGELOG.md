@@ -21,6 +21,11 @@
   `curl | sh` detection, each tagged with a category.
 - `scan --format json` prints only JSON; `scan --deep` works with any
   OpenAI-compatible endpoint, including local models.
+- Install from the AgentSkillsPro marketplace (`registry add --type
+  agentskillspro`): live search with prices, and installs that verify the
+  bundle's sha256 and Ed25519 signature before scanning it.
+- `search` and `install` now reach live registries (skills.sh too), not only
+  downloaded indexes.
 - GitHub Action (`uses: agentskillspro/kungfu@v0`): scans every skill in a
   pull request, fails on critical findings and annotates the lines.
 - `[scan] enforce = "block"` refuses skills with critical findings on install,

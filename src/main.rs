@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use tracing::info;
 
 mod agents;
+mod asp;
 mod audit;
 mod config;
 mod container;
@@ -601,6 +602,11 @@ enum RegistryCommands {
         /// Authentication type: none, github, api-key
         #[arg(long, default_value = "none")]
         auth: String,
+
+        /// Registry type: standard (index.db + packages), github, skills.sh, or
+        /// agentskillspro (an AgentSkillsPro API such as https://api.agentskillspro.com)
+        #[arg(long = "type", default_value = "standard", value_name = "TYPE")]
+        registry_type: String,
     },
 
     /// Remove a registry
@@ -1043,7 +1049,9 @@ async fn run() -> Result<()> {
             registry,
         } => {
             let pm = pkgmgr::PackageManager::from_config(&config)?;
-            let results = pm.search_with_options(&query, registry.as_deref(), verified)?;
+            let results = pm
+                .search_with_options_async(&query, registry.as_deref(), verified)
+                .await?;
 
             if results.is_empty() {
                 println!("No skills found matching '{}'", query);
@@ -1056,11 +1064,17 @@ async fn run() -> Result<()> {
                 for skill in results {
                     let verified_mark = if skill.verified { "[OK]" } else { "" };
                     let registry_name = skill.source_registry.as_deref().unwrap_or("-");
-                    let desc = if skill.description.len() > 30 {
-                        format!("{}...", &skill.description[..27])
+                    let mut desc = if skill.description.chars().count() > 30 {
+                        format!(
+                            "{}...",
+                            skill.description.chars().take(27).collect::<String>()
+                        )
                     } else {
                         skill.description.clone()
                     };
+                    if let Some(cents) = skill.price_cents.filter(|c| *c > 0) {
+                        desc = format!("${}.{:02}  {}", cents / 100, cents % 100, desc);
+                    }
                     println!(
                         "{:<25} {:<10} {:<8} {:<12} {}",
                         skill.name, skill.version, verified_mark, registry_name, desc
@@ -1681,7 +1695,10 @@ async fn handle_registry_command(
             github,
             priority,
             auth,
+            registry_type,
         } => {
+            let registry_type: config::RegistryType =
+                registry_type.parse().map_err(Error::Config)?;
             let auth_type = match auth.as_str() {
                 "none" => config::RegistryAuthType::None,
                 "github" => config::RegistryAuthType::Github,
@@ -1702,6 +1719,7 @@ async fn handle_registry_command(
                     name,
                     url,
                     enabled: true,
+                    registry_type: registry_type.clone(),
                     ..config::RegistryConfig::default()
                 }
             } else {
@@ -1742,7 +1760,21 @@ async fn handle_registry_command(
                     entry.name.to_uppercase().replace('-', "_")
                 );
             }
-            println!("Run `kungfu update` to download its index.");
+            if matches!(
+                entry.registry_type,
+                config::RegistryType::AgentSkillsPro | config::RegistryType::SkillsSh
+            ) {
+                println!("It is searched live: try `kungfu search <words>`.");
+                if entry.registry_type == config::RegistryType::AgentSkillsPro
+                    && entry.auth == config::RegistryAuthType::None
+                {
+                    println!(
+                        "Free public skills need no key; for paid or private ones set ASP_API_KEY."
+                    );
+                }
+            } else {
+                println!("Run `kungfu update` to download its index.");
+            }
         }
 
         RegistryCommands::Remove { name } => {

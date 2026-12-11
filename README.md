@@ -203,6 +203,21 @@ Ready-made deployments: [`kungfu.service`](https://github.com/agentskillspro/kun
 with your usual proxy, or use `--tls-cert`/`--tls-key`. `/health` is the liveness check and `/ready` the
 readiness check.
 
+### Install skills from the AgentSkillsPro marketplace
+
+```bash
+kungfu registry add --name asp --url https://api.agentskillspro.com --type agentskillspro
+kungfu search "release notes"          # live search; paid skills show their price
+kungfu install release-notes
+```
+
+Every install is checked before anything is written: the bundle must match the sha256 the marketplace
+published, and carry a valid Ed25519 signature from one of the keys at
+`/.well-known/asp-pubkey.json`. Then kungfu scans it like any other download. Free public skills need
+no account. For paid skills you've bought, or your workspace's private ones, set `ASP_API_KEY` (the
+same key the `asp` CLI uses) or `kungfu auth api-key asp --key aspk_...`. A self-hosted copy of the
+AgentSkillsPro API works the same way, with its URL.
+
 ### Run an internal registry
 
 ```bash
@@ -271,6 +286,11 @@ denied_skills = []
 [[registry]]
 name = "internal"
 url = "https://skills.example.internal"
+
+[[registry]]
+name = "asp"
+url = "https://api.agentskillspro.com"
+registry_type = "agentskillspro"   # or standard (default), github, skills.sh
 ```
 
 | Environment variable | What it sets |
@@ -289,6 +309,8 @@ url = "https://skills.example.internal"
 | `KUNGFU_TLS_CERT`, `KUNGFU_TLS_KEY` | serve HTTPS directly |
 | `KUNGFU_LOG_FORMAT` | `pretty` or `json` (JSON when not on a terminal) |
 | `KUNGFU_REGISTRY` | a registry URL for this shell, no config needed |
+| `KUNGFU_REGISTRY_TYPE` | its type, e.g. `agentskillspro` |
+| `ASP_API_KEY` | AgentSkillsPro key for paid or private skills |
 | `KUNGFU_PUBLISH_REPO` | default `--repo` for `publish` |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | `scan --deep` and `tui` |
 

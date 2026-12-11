@@ -28,9 +28,8 @@ use crate::error::{Error, Result};
 /// there is no public default any more: set `KUNGFU_REGISTRY` or a
 /// `[[registry]]` entry.
 ///
-/// Note the AgentSkillsPro API is not a drop-in value here — it speaks
-/// `/v1/marketplace/search`, not the `/api/search` shape `RegistryType::SkillsSh`
-/// assumes. Use the `asp` CLI for the public marketplace.
+/// The AgentSkillsPro marketplace is a registry of type `agentskillspro`
+/// (see `crate::asp`).
 #[allow(dead_code)] // default used once registry-sync lands
 pub const DEFAULT_REGISTRY: &str = "";
 
@@ -174,6 +173,9 @@ pub struct SkillEntry {
     /// Source repository URL
     #[serde(default)]
     pub source_repo: Option<String>,
+    /// Price in cents, for registries that sell skills (0 = free)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cents: Option<i64>,
 }
 
 /// skills.sh API search response
@@ -230,6 +232,7 @@ impl SkillsShSkill {
             verified_by: None,
             source_registry: Some("skills.sh".to_string()),
             source_repo: Some(format!("https://github.com/{}", self.source)),
+            price_cents: None,
         }
     }
 }
@@ -842,6 +845,15 @@ impl PackageManager {
                 );
                 Ok(0)
             }
+            RegistryType::AgentSkillsPro => {
+                // Searched live; check it answers so `update` catches a bad URL.
+                self.asp_client(&registry.config).search("", false).await?;
+                println!(
+                    "Registry '{}' is an AgentSkillsPro API (searched live, no index to sync)",
+                    registry.config.name
+                );
+                Ok(0)
+            }
         }
     }
 
@@ -1187,6 +1199,22 @@ impl PackageManager {
                 continue;
             }
 
+            if registry.config.registry_type == RegistryType::AgentSkillsPro {
+                match self
+                    .asp_client(&registry.config)
+                    .search(query, verified_only)
+                    .await
+                {
+                    Ok(results) => {
+                        for skill in results {
+                            all_results.entry(skill.name.clone()).or_insert(skill);
+                        }
+                    }
+                    Err(e) => eprintln!("Warning: {}", e),
+                }
+                continue;
+            }
+
             // For local registries, check if index exists
             if !registry.index_path.exists() {
                 continue;
@@ -1267,8 +1295,11 @@ impl PackageManager {
                 }
             }
 
-            // Skip skills.sh registries in sync search (use search_async instead)
-            if registry.config.registry_type == RegistryType::SkillsSh {
+            // Live registries are searched by search_with_options_async
+            if matches!(
+                registry.config.registry_type,
+                RegistryType::SkillsSh | RegistryType::AgentSkillsPro
+            ) {
                 continue;
             }
 
@@ -1358,6 +1389,7 @@ impl PackageManager {
                     verified_by: row.get(13).ok(),
                     source_registry: None, // Set by caller
                     source_repo: row.get(14).ok(),
+                    price_cents: None,
                 })
             })
             .map_err(|e| Error::Internal(format!("Query failed: {}", e)))?;
@@ -1428,6 +1460,7 @@ impl PackageManager {
                 verified_by: row.get(13).ok(),
                 source_registry: None,
                 source_repo: row.get(14).ok(),
+                price_cents: None,
             })
         });
 
@@ -1466,39 +1499,164 @@ impl PackageManager {
             }
         }
 
-        // Check registry type
-        let registry_type = entry
+        self.install_entry(&entry).await
+    }
+
+    /// Download and install `entry` from the registry it came from.
+    async fn install_entry(&self, entry: &SkillEntry) -> Result<InstallResult> {
+        let registry = entry
             .source_registry
             .as_ref()
-            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
+            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name));
+        let registry_type = registry
             .map(|r| r.config.registry_type.clone())
             .unwrap_or(RegistryType::Standard);
 
         match registry_type {
-            RegistryType::SkillsSh => self.install_from_skills_sh(&entry).await,
-            RegistryType::Github => self.install_from_github(&entry).await,
-            RegistryType::Standard => self.install_from_standard(&entry).await,
+            RegistryType::SkillsSh => self.install_from_skills_sh(entry).await,
+            RegistryType::Github => self.install_from_github(entry).await,
+            RegistryType::Standard => self.install_from_standard(entry).await,
+            RegistryType::AgentSkillsPro => {
+                let registry = registry.expect("an agentskillspro entry has its registry");
+                self.install_from_asp(entry, &registry.config).await
+            }
         }
     }
 
-    /// Get skill info with async support for skills.sh
+    /// A client for an AgentSkillsPro registry. Its key comes from the
+    /// registry's `auth` setting, else a key saved under the registry's name
+    /// (`kungfu auth api-key <name>`), else `ASP_API_KEY` (shared with the
+    /// `asp` CLI); without one, free public skills still install.
+    fn asp_client<'a>(&'a self, registry: &'a RegistryConfig) -> crate::asp::Client<'a> {
+        let auth = self
+            .get_auth_header(registry)
+            .or_else(|| {
+                self.auth_config
+                    .api_keys
+                    .get(&registry.name)
+                    .filter(|k| !k.trim().is_empty())
+                    .map(|k| format!("Bearer {}", k.trim()))
+            })
+            .or_else(|| {
+                std::env::var("ASP_API_KEY")
+                    .ok()
+                    .filter(|k| !k.trim().is_empty())
+                    .map(|k| format!("Bearer {}", k.trim()))
+            });
+        crate::asp::Client {
+            http: &self.client,
+            registry: &registry.name,
+            base: &registry.url,
+            auth,
+        }
+    }
+
+    /// Install from an AgentSkillsPro registry: verified `.tar.zst` bundle.
+    async fn install_from_asp(
+        &self,
+        entry: &SkillEntry,
+        registry: &RegistryConfig,
+    ) -> Result<InstallResult> {
+        eprintln!(
+            "Downloading {}@{} from {}...",
+            entry.name, entry.version, registry.name
+        );
+        let (bundle, verdict) = self
+            .asp_client(registry)
+            .fetch_bundle(&entry.name, &entry.version)
+            .await?;
+        match &verdict {
+            crate::asp::Verdict::Signed { key_id } => {
+                eprintln!("  checksum and signature verified (key {})", key_id)
+            }
+            crate::asp::Verdict::Unsigned => eprintln!(
+                "  warning: registry '{}' does not sign bundles; {} was checked against the \
+                 sha256 it published, but its publisher is not authenticated",
+                registry.name, entry.name
+            ),
+        }
+        let staging = self.staging_dir(entry)?;
+        if let Err(e) = crate::asp::unpack(&bundle, &staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+        if !staging.join("SKILL.md").is_file() {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(Error::Validation(format!(
+                "the bundle for {} has no SKILL.md at its root",
+                entry.name
+            )));
+        }
+        self.finalize_install(entry, &staging)
+    }
+
+    /// Get skill info from any registry, live ones included
     pub async fn info_async(&self, name: &str) -> Result<Option<SkillEntry>> {
-        // First try skills.sh registries
+        self.info_ref_async(&SkillRef {
+            registry: None,
+            name: name.to_string(),
+        })
+        .await
+    }
+
+    /// Look a skill up in priority order (or only in `skill_ref.registry`),
+    /// asking live registries (skills.sh, AgentSkillsPro) as well as local
+    /// indexes.
+    pub async fn info_ref_async(&self, skill_ref: &SkillRef) -> Result<Option<SkillEntry>> {
+        let name = skill_ref.name.as_str();
+        let mut matched_filter = false;
         for registry in &self.registries {
-            if registry.config.registry_type == RegistryType::SkillsSh {
-                // Search skills.sh for the specific skill
-                if let Ok(results) = self.search_skills_sh(name, &registry.config).await {
-                    // Find exact match
-                    if let Some(mut entry) = results.into_iter().find(|e| e.name == name) {
+            if let Some(filter) = &skill_ref.registry {
+                let matches = registry.config.name == *filter
+                    || registry.config.github_repo.as_deref() == Some(filter.as_str());
+                if !matches {
+                    continue;
+                }
+                matched_filter = true;
+            }
+            match registry.config.registry_type {
+                RegistryType::AgentSkillsPro => {
+                    match self.asp_client(&registry.config).get_skill(name).await {
+                        Ok(Some(entry)) => return Ok(Some(entry)),
+                        Ok(None) => {}
+                        // Fatal when it is the registry the user named, or
+                        // when the key was rejected (not the same as absent).
+                        Err(e @ Error::Validation(_)) => return Err(e),
+                        Err(e) if skill_ref.registry.is_some() => return Err(e),
+                        Err(e) => eprintln!("Warning: {}", e),
+                    }
+                }
+                RegistryType::SkillsSh => {
+                    if let Ok(results) = self.search_skills_sh(name, &registry.config).await {
+                        if let Some(mut entry) = results.into_iter().find(|e| e.name == name) {
+                            entry.source_registry = Some(registry.config.name.clone());
+                            return Ok(Some(entry));
+                        }
+                    }
+                }
+                RegistryType::Standard | RegistryType::Github => {
+                    if !registry.index_path.exists() {
+                        if skill_ref.registry.is_some() {
+                            return Err(Error::RegistryNotFound(format!(
+                                "Registry '{}' has no index. Run 'kungfu update' first.",
+                                registry.config.name
+                            )));
+                        }
+                        continue;
+                    }
+                    if let Some(mut entry) = self.info_from_registry(name, registry)? {
                         entry.source_registry = Some(registry.config.name.clone());
                         return Ok(Some(entry));
                     }
                 }
             }
         }
-
-        // Fall back to local registries
-        self.info(name)
+        if let Some(filter) = &skill_ref.registry {
+            if !matched_filter {
+                return Err(Error::RegistryNotFound(filter.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Install from skills.sh (GitHub-based with dynamic path discovery)
@@ -1799,7 +1957,8 @@ impl PackageManager {
     ) -> Result<InstallResult> {
         // Get skill info with optional registry filter
         let entry = self
-            .info_ref(skill_ref)?
+            .info_ref_async(skill_ref)
+            .await?
             .ok_or_else(|| Error::SkillNotFound(skill_ref.name.clone()))?;
         if let Some(wanted) = version {
             if wanted.trim_start_matches('v') != entry.version {
@@ -1822,55 +1981,7 @@ impl PackageManager {
             }
         }
 
-        // Check if this is from a GitHub tap registry
-        let is_github_tap = entry
-            .source_registry
-            .as_ref()
-            .and_then(|reg_name| self.registries.iter().find(|r| &r.config.name == reg_name))
-            .map(|r| r.config.registry_type == RegistryType::Github)
-            .unwrap_or(false);
-
-        if is_github_tap {
-            self.install_from_github(&entry).await
-        } else {
-            self.install_from_standard(&entry).await
-        }
-    }
-
-    /// Get info about a specific skill using SkillRef (with optional registry filter)
-    pub fn info_ref(&self, skill_ref: &SkillRef) -> Result<Option<SkillEntry>> {
-        // If registry is specified, search only that registry
-        if let Some(ref registry_filter) = skill_ref.registry {
-            for registry in &self.registries {
-                // Match by registry name or github_repo
-                let matches = registry.config.name == *registry_filter
-                    || registry
-                        .config
-                        .github_repo
-                        .as_ref()
-                        .map(|r| r == registry_filter)
-                        .unwrap_or(false);
-
-                if matches {
-                    if !registry.index_path.exists() {
-                        return Err(Error::RegistryNotFound(format!(
-                            "Registry '{}' has no index. Run 'kungfu update' first.",
-                            registry_filter
-                        )));
-                    }
-
-                    if let Some(mut entry) = self.info_from_registry(&skill_ref.name, registry)? {
-                        entry.source_registry = Some(registry.config.name.clone());
-                        return Ok(Some(entry));
-                    }
-                    return Ok(None);
-                }
-            }
-            return Err(Error::RegistryNotFound(registry_filter.clone()));
-        }
-
-        // No registry specified, search all in priority order
-        self.info(&skill_ref.name)
+        self.install_entry(&entry).await
     }
 
     /// Get installed skill info
@@ -2104,7 +2215,10 @@ impl PackageManager {
             // Already installed
             return Ok(vec![InstallResult {
                 name: name.to_string(),
-                version: self.info(name)?.map(|e| e.version).unwrap_or_default(),
+                version: match self.get_installed(name)? {
+                    Some(installed) => installed.version,
+                    None => self.info(name)?.map(|e| e.version).unwrap_or_default(),
+                },
                 already_installed: true,
                 upgraded: false,
             }]);

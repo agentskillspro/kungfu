@@ -2478,6 +2478,7 @@ async fn add_registry_endpoint(
 
     let registry_type = match req.registry_type.as_str() {
         "github" => RegistryType::Github,
+        "agentskillspro" | "asp" => RegistryType::AgentSkillsPro,
         _ => RegistryType::Standard,
     };
 

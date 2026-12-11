@@ -106,6 +106,10 @@ dirs = "5"
 # Package Manager
 rusqlite = { version = "0.44", features = ["bundled"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# AgentSkillsPro registry: .tar.zst bundles with Ed25519-signed digests
+tar = "0.4"
+zstd = { version = "0.13", default-features = false }
+ed25519-dalek = "2"
 tempfile = "3"
 
 # TUI

@@ -379,6 +379,25 @@ pub enum RegistryType {
     /// skills.sh registry (https://skills.sh)
     #[serde(rename = "skills.sh")]
     SkillsSh,
+    /// AgentSkillsPro API (https://api.agentskillspro.com, or a self-hosted
+    /// copy): searched live, bundles signature- and checksum-verified
+    #[serde(rename = "agentskillspro")]
+    AgentSkillsPro,
+}
+
+impl std::str::FromStr for RegistryType {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s {
+            "standard" => Ok(Self::Standard),
+            "github" => Ok(Self::Github),
+            "skills.sh" => Ok(Self::SkillsSh),
+            "agentskillspro" | "asp" => Ok(Self::AgentSkillsPro),
+            other => Err(format!(
+                "unknown registry type '{other}' (expected standard, github, skills.sh or agentskillspro)"
+            )),
+        }
+    }
 }
 
 fn default_priority() -> u32 {
@@ -438,23 +457,20 @@ impl Default for RegistryConfig {
             // For a tool whose whole positioning is "runs behind your firewall",
             // that was the wrong default twice over.
             //
-            // It is off rather than repointed at api.agentskillspro.com because
-            // the AgentSkillsPro API speaks a different protocol
-            // (`/v1/marketplace/search`, not `/api/search`) and `RegistryType`
-            // has no variant for it yet. Enabling a URL we cannot actually talk
-            // to would trade a wrong answer for a 404.
-            //
-            // Point it somewhere real with `KUNGFU_REGISTRY`, or a `[[registry]]`
-            // entry in the config — which is how a self-hosted deployment is
-            // meant to be set up anyway. For the public marketplace, use the
-            // `asp` CLI.
+            // Point it somewhere with `KUNGFU_REGISTRY` (and
+            // `KUNGFU_REGISTRY_TYPE=agentskillspro` for the AgentSkillsPro
+            // marketplace), or a `[[registry]]` entry in the config — which is
+            // how a self-hosted deployment is meant to be set up anyway.
             name: "local".to_string(),
             url: std::env::var("KUNGFU_REGISTRY").unwrap_or_default(),
             priority: 100,
             auth: RegistryAuthType::None,
             auth_key_name: None,
             enabled: std::env::var("KUNGFU_REGISTRY").is_ok(),
-            registry_type: RegistryType::Standard,
+            registry_type: std::env::var("KUNGFU_REGISTRY_TYPE")
+                .ok()
+                .and_then(|t| t.parse().ok())
+                .unwrap_or_default(),
             github_repo: None,
             branch: "main".to_string(),
             last_sync: None,
