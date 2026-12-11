@@ -175,3 +175,31 @@ jobs:
             echo "README images must come from the repo, not the website"; missing=1
           fi
           exit $missing
+
+  npm-packages:
+    name: npm packages (dry run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the packages from stand-in release archives
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
+          mkdir -p bins
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
+            mkdir "bins/kungfu-$t" && printf '#!/bin/sh\necho stand-in\n' > "bins/kungfu-$t/kungfu" && cp LICENSE README.md "bins/kungfu-$t/"
+            tar -C bins -czf "bins/kungfu-$t.tar.gz" "kungfu-$t" && rm -r "bins/kungfu-$t"
+          done
+          t=x86_64-pc-windows-msvc
+          mkdir "bins/kungfu-$t" && echo stand-in > "bins/kungfu-$t/kungfu.exe" && cp LICENSE README.md "bins/kungfu-$t/"
+          (cd bins && zip -qr "kungfu-$t.zip" "kungfu-$t") && rm -r "bins/kungfu-$t"
+          node packages/npm/scripts/build-packages.mjs --version "$version" --bins bins --out npm-out
+      - name: Every package would publish cleanly
+        run: |
+          for dir in npm-out/*; do
+            out=$(cd "$dir" && npm publish --dry-run --access public 2>&1) || { echo "$out"; exit 1; }
+            if grep -qE 'auto-corrected|npm error' <<<"$out"; then echo "$out"; exit 1; fi
+            echo "ok $(basename "$dir")"
+          done

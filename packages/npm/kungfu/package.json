@@ -14,7 +14,7 @@
   "homepage": "https://kungfu.agentskillspro.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/agentskillspro/kungfu.git"
+    "url": "git+https://github.com/agentskillspro/kungfu.git"
   },
   "license": "MIT",
   "author": "AgentSkillsPro <contact@agentskillspro.com>",

@@ -97,4 +97,8 @@ writeFileSync(join(wrapperOut, "package.json"), JSON.stringify(pkg, null, 2) + "
 execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--omit=optional"], { cwd: wrapperOut, stdio: "inherit" });
 execFileSync("npm", ["run", "build"], { cwd: wrapperOut, stdio: "inherit" });
 rmSync(join(wrapperOut, "node_modules"), { recursive: true, force: true });
+// Already compiled: drop the build hooks, or `npm publish` would rerun tsc
+// without the dev dependencies just removed.
+const { scripts: _scripts, devDependencies: _dev, ...published } = pkg;
+writeFileSync(join(wrapperOut, "package.json"), JSON.stringify(published, null, 2) + "\n");
 console.log(`built @agentskillspro/kungfu@${version}`);
