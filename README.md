@@ -91,6 +91,12 @@ There is also a REPL (`kungfu repl <skill>`).
 
 ## Install
 
+> **Not published yet.** 0.1.0 has not been tagged, so the Cargo, npm, script,
+> Docker and binary installs below (and the `@v0` Action) will work once it is
+> released ([#30](https://github.com/agentskillspro/kungfu/issues/30)). Until then,
+> use `brew install agentskillspro/tap/kungfu` or build from a clone
+> (see [Development](#development)); both build from source.
+
 | | |
 |---|---|
 | **Homebrew** | `brew install agentskillspro/tap/kungfu` (macOS and Linux) |
