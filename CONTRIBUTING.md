@@ -26,6 +26,15 @@ Use the repository's Security tab, "Report a vulnerability", which reaches the
 maintainers privately. Script skills (Python, Bash) are host processes and are
 not sandboxed by design; the README explains this.
 
+## Releasing
+
+1. Add the release's changes to `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD`
+   (move them out of `[Unreleased]`) and set `version` in `Cargo.toml`.
+2. Tag the commit `vX.Y.Z` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. The release workflow builds the binaries, creates the GitHub release with that
+   changelog section as its notes, then publishes. It stops before publishing if
+   the section is missing.
+
 ## Development setup
 
 You need Rust 1.97 or newer (`rust-version` in `Cargo.toml`). Node is only
