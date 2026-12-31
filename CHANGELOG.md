@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `kungfu scan`: `ignore_instructions` and `role_override` no longer fail a skill that quotes injection phrases as attacks to resist. A negated phrase or one introduced by a label such as "cannot be persuaded by" or "examples of attacks" is recorded at Info; a quoted phrase with no label is a Warning; a bare instruction keeps its severity (#65).
+
 ## 0.1.0 — first public release
 
 **Useful on first run**
